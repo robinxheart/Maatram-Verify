@@ -9,6 +9,8 @@ WORKDIR /app
 
 # Tesseract + OpenCV system libraries, plus DejaVu fonts used to render the
 # deterministic synthetic documents when SEED_ON_START is enabled.
+# tesseract-ocr-eng is explicit because --no-install-recommends would otherwise
+# skip the language pack.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         tesseract-ocr \
@@ -17,6 +19,16 @@ RUN apt-get update \
         libglib2.0-0 \
         fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
+
+# Debian keeps the language data in /usr/share/tesseract-ocr/<major>/tessdata,
+# not next to the /usr/bin/tesseract binary. Confirm the real location during
+# the build so a base-image change fails here instead of at runtime.
+ENV TESSDATA_PREFIX=/usr/share/tesseract-ocr/5/tessdata
+
+RUN find / -name "eng.traineddata" 2>/dev/null | tee /tmp/eng-paths.txt \
+    && grep -qx "$TESSDATA_PREFIX/eng.traineddata" /tmp/eng-paths.txt
+
+RUN tesseract --list-langs | grep -q eng
 
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt

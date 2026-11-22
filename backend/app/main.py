@@ -10,6 +10,7 @@ from app import __version__
 from app.api.routes import admin, applications, auth, documents, meta
 from app.core.config import get_settings, rules
 from app.db.init_db import init_db
+from app.ocr.runtime import log_tesseract_startup
 
 logger = logging.getLogger("maatram")
 
@@ -18,6 +19,7 @@ logger = logging.getLogger("maatram")
 async def lifespan(_: FastAPI):
     settings = get_settings()
     settings.resolved_storage_dir().mkdir(parents=True, exist_ok=True)
+    log_tesseract_startup()
     init_db()
     if settings.seed_on_start and settings.app_env != "test":
         from scripts.seed import seed_if_empty
@@ -62,10 +64,12 @@ def health() -> dict:
     from app.ocr.engine import engine_name
     from app.ocr.runtime import tesseract_status
 
+    tesseract = tesseract_status()
     return {
+        "status": "ok" if tesseract["status"] == "ok" else "degraded",
         "service": "ok",
         "version": __version__,
         "engine": "deterministic",
         "generative_ai": False,
-        "ocr": {"engine": engine_name(), "tesseract": tesseract_status()},
+        "ocr": {"engine": engine_name(), "tesseract": tesseract},
     }

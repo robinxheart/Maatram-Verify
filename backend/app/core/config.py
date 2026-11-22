@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     )
     ocr_engine: str = "tesseract"
     tesseract_cmd: str | None = None
+    tessdata_prefix: str | None = None
     cors_origins: str = Field(
         default="http://localhost:5173",
         validation_alias=AliasChoices("CORS_ORIGINS", "FRONTEND_ORIGIN"),

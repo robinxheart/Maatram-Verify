@@ -1,0 +1,72 @@
+MAATRAM VERIFY - SYNTHETIC DEMO VALUES
+Every value on this page is fictional. Use it to fill the demo form.
+
+STUDENT
+Name: Aarthi Sundaram
+Date of birth: 14/06/2008 (2008-06-14)
+Gender: Female
+Father's name: Sundaram Raman
+Mother's name: Kavitha Sundaram
+Address: 27, Jasmine Street, Nilavari 600099
+Phone: +91 90000 00011
+School: Kaveri Valley Matriculation Higher Secondary School
+Board: Nila State Board of Examinations
+
+AADHAAR
+Aadhaar number: 1987 6543 2107
+Verhoeff checksum: valid
+
+CLASS 10  (March 2024)
+Register number: KVN2024C1001
+Examination year: 2024
+Board: Nila State Board of Examinations
+Subjects:
+  Tamil: 88 / 100
+  English: 84 / 100
+  Mathematics: 92 / 100
+  Science: 89 / 100
+  Social Science: 86 / 100
+  Total: 439 / 500
+  Percentage: 87.80%
+
+CLASS 11  (March 2025)
+Register number: KVN2025C1101
+Examination year: 2025
+Board: Nila State Board of Examinations
+Subjects:
+  Tamil: 85 / 100
+  English: 82 / 100
+  Mathematics: 78 / 100
+  Physics: 80 / 100
+  Chemistry: 83 / 100
+  Computer Science: 91 / 100
+  Total: 499 / 600
+  Percentage: 83.17%
+
+CLASS 12  (March 2026)
+Register number: KVN2026C1201
+Examination year: 2026
+Board: Nila State Board of Examinations
+Subjects:
+  Tamil: 86 / 100
+  English: 84 / 100
+  Mathematics: 88 / 100
+  Physics: 82 / 100
+  Chemistry: 85 / 100
+  Computer Science: 90 / 100
+  Total: 515 / 600
+  Percentage: 85.83%
+
+SUPPORTING CERTIFICATES
+Income certificate number: NIL/INC/2026/1042
+Income certificate issue date: 10/09/2026
+Annual income: INR 2,10,000
+Community certificate number: NIL/COM/2026/2087
+Community certificate issue date: 12/10/2026
+Community: BC (Backward Class)
+First graduate certificate number: NIL/FG/2026/3156
+First graduate certificate issue date: 02/11/2026
+First graduate: Yes
+
+Aadhaar is shown with its full 12 digits because this is a synthetic
+training pack. Never use these values as real identity information.

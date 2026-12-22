@@ -1,0 +1,42 @@
+Maatram Verify demo application - scenario 01_all_valid
+All values below are fictional. No real person or document is represented.
+
+Applicant
+Name: Aarav Natarajan
+Date of birth: 2008-06-14
+Father's name: Arun Natarajan
+Mother's name: Kalaiselvi Natarajan
+Phone: +91 90000 00001
+Orphan: No
+First graduate: Yes
+Address: 22, Aravind Nagar, Adyar, Chennai 600041
+
+Class 10
+Register number: KSB2023A7001
+Examination year: 2023
+Board: Kaveri State Board of Secondary Education
+Mathematics: 94 / 100
+Science: 91 / 100
+Social Science: 88 / 100
+English: 90 / 100
+Tamil: 86 / 100
+
+Class 11
+Register number: NHS2024A8001
+Examination year: 2024
+Board: Nila Higher Secondary Examination Board
+Mathematics: 88 / 100
+English: 90 / 100
+Physics: 85 / 100
+Chemistry: 84 / 100
+Computer Science: 92 / 100
+
+Class 12
+Register number: NHS2025A9001
+Examination year: 2025
+Board: Nila Higher Secondary Examination Board
+Mathematics: 92 / 100
+English: 88 / 100
+Physics: 90 / 100
+Chemistry: 86 / 100
+Computer Science: 89 / 100

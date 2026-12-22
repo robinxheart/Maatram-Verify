@@ -1,0 +1,42 @@
+Maatram Verify demo application - scenario 08_aadhaar_checksum
+All values below are fictional. No real person or document is represented.
+
+Applicant
+Name: Sneha Ramesh
+Date of birth: 2008-01-30
+Father's name: Ramesh Babu
+Mother's name: Anitha Babu
+Phone: +91 90000 00008
+Orphan: No
+First graduate: No
+Address: 12, Rose Garden, Erode 638001
+
+Class 10
+Register number: KSB2024A7008
+Examination year: 2024
+Board: Kaveri State Board of Secondary Education
+Mathematics: 90 / 100
+Science: 87 / 100
+Social Science: 84 / 100
+English: 88 / 100
+Tamil: 85 / 100
+
+Class 11
+Register number: NHS2025A8008
+Examination year: 2025
+Board: Nila Higher Secondary Examination Board
+Mathematics: 85 / 100
+English: 88 / 100
+Physics: 82 / 100
+Chemistry: 80 / 100
+Computer Science: 86 / 100
+
+Class 12
+Register number: NHS2026A9008
+Examination year: 2026
+Board: Nila Higher Secondary Examination Board
+Mathematics: 89 / 100
+English: 86 / 100
+Physics: 84 / 100
+Chemistry: 82 / 100
+Computer Science: 87 / 100

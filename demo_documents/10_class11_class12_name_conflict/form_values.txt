@@ -1,0 +1,42 @@
+Maatram Verify demo application - scenario 10_class11_class12_name_conflict
+All values below are fictional. No real person or document is represented.
+
+Applicant
+Name: Aditya Rajagopal
+Date of birth: 2008-03-19
+Father's name: Rajagopal Menon
+Mother's name: Deepa Menon
+Phone: +91 90000 00010
+Orphan: No
+First graduate: No
+Address: 27, Station Road, Kumbakonam 612001
+
+Class 10
+Register number: KSB2024A7010
+Examination year: 2024
+Board: Kaveri State Board of Secondary Education
+Mathematics: 87 / 100
+Science: 85 / 100
+Social Science: 82 / 100
+English: 86 / 100
+Tamil: 83 / 100
+
+Class 11
+Register number: NHS2025A8010
+Examination year: 2025
+Board: Nila Higher Secondary Examination Board
+Mathematics: 83 / 100
+English: 86 / 100
+Physics: 81 / 100
+Chemistry: 79 / 100
+Computer Science: 85 / 100
+
+Class 12
+Register number: NHS2026A9010
+Examination year: 2026
+Board: Nila Higher Secondary Examination Board
+Mathematics: 88 / 100
+English: 85 / 100
+Physics: 83 / 100
+Chemistry: 81 / 100
+Computer Science: 86 / 100

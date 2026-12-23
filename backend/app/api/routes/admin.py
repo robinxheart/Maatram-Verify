@@ -32,6 +32,7 @@ from app.services.access_log import (
 )
 from app.services.audit import write_audit
 from app.services.evaluation import latest_run_summary, run_evaluation
+from app.services.notifications import notify_status_change
 from app.services.redaction import redact_value
 from app.services.status import canonical_status, change_status
 from app.services.validation import run_validation
@@ -264,14 +265,14 @@ def _decide_review(
     if item.assigned_to is None:
         item.assigned_to = admin.id
     if decision == ReviewStatus.approved.value:
-        change_status(
+        status_entry = change_status(
             application,
             CanonicalStatus.approved,
             admin,
             "Application approved after review.",
         )
     else:
-        change_status(
+        status_entry = change_status(
             application,
             CanonicalStatus.rejected,
             admin,
@@ -292,6 +293,8 @@ def _decide_review(
         },
         request=request,
     )
+    if status_entry is not None:
+        notify_status_change(db, application, history=status_entry)
     db.commit()
     return {
         "id": item.id,
@@ -409,7 +412,7 @@ def correct_extracted_mark(
             admin,
             "Re-verification started after a reviewer correction.",
         )
-    change_status(
+    status_entry = change_status(
         application,
         CanonicalStatus.processing,
         admin,
@@ -444,6 +447,8 @@ def correct_extracted_mark(
         },
         request=request,
     )
+    if status_entry is not None:
+        notify_status_change(db, application, history=status_entry)
     db.commit()
     db.refresh(run)
     db.refresh(mark)

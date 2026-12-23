@@ -60,6 +60,34 @@ The first output is `SECRET_KEY`; the second is `FERNET_KEY`.
 | `STORAGE_DIR` | yes | `/var/data/uploads` |
 | `CORS_ORIGINS` | yes | `https://your-app.vercel.app` |
 | `SEED_ON_START` | recommended | `true` on the first deploy |
+| `NOTIFICATION_PROVIDER` | optional | `console` (default) or `smtp_twilio` |
+
+Notifications are in-app by default and are always on. External channels are
+opt-in per user with a confirmed contact in their profile. All external
+channels remain disabled until `APP_ENV=production`, `NOTIFICATION_PROVIDER=smtp_twilio`,
+and the matching credentials are set; the default `console` provider only
+records an outbox row with status `skipped`. Tests and demos never send real
+messages.
+
+| Variable | Required | Default | Purpose |
+|---|---|---|---|
+| `NOTIFICATION_PROVIDER` | no | `console` | `console` skips external delivery; `smtp_twilio` enables configured live adapters in production |
+| `SMTP_HOST` | no | blank | SMTP server hostname |
+| `SMTP_PORT` | no | `587` | SMTP server port |
+| `SMTP_USERNAME` | no | blank | SMTP login username |
+| `SMTP_PASSWORD` | no | blank | SMTP login password |
+| `SMTP_FROM_EMAIL` | no | blank | Sender address for notification emails |
+| `SMTP_USE_TLS` | no | `true` | Start TLS after connecting |
+| `SMTP_USE_SSL` | no | `false` | Use implicit TLS (`SMTP_SSL`) |
+| `SMTP_TIMEOUT_SECONDS` | no | `15` | SMTP connection timeout |
+| `TWILIO_ACCOUNT_SID` | no | blank | Twilio account SID |
+| `TWILIO_AUTH_TOKEN` | no | blank | Twilio auth token |
+| `TWILIO_SMS_FROM` | no | blank | Twilio sender number for SMS |
+| `TWILIO_WHATSAPP_FROM` | no | blank | Twilio WhatsApp sender number |
+| `TWILIO_TIMEOUT_SECONDS` | no | `15` | Twilio HTTP timeout |
+
+Never put real credentials in the repository; set them in Render's environment
+or in your local `backend/.env`.
 
 Notes:
 

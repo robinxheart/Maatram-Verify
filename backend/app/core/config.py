@@ -47,6 +47,23 @@ class Settings(BaseSettings):
     login_rate_limit: int = 8
     login_rate_window_seconds: int = 300
 
+    # Notifications. Console is the safe default: external delivery is skipped
+    # until the live provider is selected in production and credentials exist.
+    notification_provider: str = "console"
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_username: str | None = None
+    smtp_password: str | None = None
+    smtp_from_email: str | None = None
+    smtp_use_tls: bool = True
+    smtp_use_ssl: bool = False
+    smtp_timeout_seconds: int = 15
+    twilio_account_sid: str | None = None
+    twilio_auth_token: str | None = None
+    twilio_sms_from: str | None = None
+    twilio_whatsapp_from: str | None = None
+    twilio_timeout_seconds: int = 15
+
     model_config = SettingsConfigDict(
         env_file=BACKEND_DIR / ".env",
         env_file_encoding="utf-8",

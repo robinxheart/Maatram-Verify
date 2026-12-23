@@ -127,6 +127,71 @@ MIGRATIONS: tuple[Migration, ...] = (
             "ALTER TABLE application_status_history ADD COLUMN public_reason TEXT",
         ),
     ),
+    Migration(
+        version="0004_notifications",
+        name="create notifications, notification_outbox and user_notification_preferences tables",
+        statements=(
+            """
+            CREATE TABLE IF NOT EXISTS notifications (
+                id INTEGER NOT NULL PRIMARY KEY,
+                recipient_user_id INTEGER,
+                recipient_role VARCHAR(20),
+                event_type VARCHAR(64) NOT NULL,
+                title_en VARCHAR(200) NOT NULL,
+                title_ta VARCHAR(200) NOT NULL,
+                message_en TEXT NOT NULL,
+                message_ta TEXT NOT NULL,
+                application_id INTEGER,
+                is_read BOOLEAN NOT NULL DEFAULT 0,
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(recipient_user_id) REFERENCES users (id) ON DELETE CASCADE,
+                FOREIGN KEY(application_id) REFERENCES applications (id) ON DELETE SET NULL
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS ix_notifications_recipient_user_id ON notifications (recipient_user_id)",
+            "CREATE INDEX IF NOT EXISTS ix_notifications_recipient_role ON notifications (recipient_role)",
+            "CREATE INDEX IF NOT EXISTS ix_notifications_event_type ON notifications (event_type)",
+            "CREATE INDEX IF NOT EXISTS ix_notifications_application_id ON notifications (application_id)",
+            "CREATE INDEX IF NOT EXISTS ix_notifications_is_read ON notifications (is_read)",
+            "CREATE INDEX IF NOT EXISTS ix_notifications_created_at ON notifications (created_at)",
+            """
+            CREATE TABLE IF NOT EXISTS notification_outbox (
+                id INTEGER NOT NULL PRIMARY KEY,
+                notification_id INTEGER,
+                channel VARCHAR(20) NOT NULL,
+                recipient VARCHAR(255) NOT NULL,
+                payload JSON NOT NULL DEFAULT '{}',
+                status VARCHAR(16) NOT NULL DEFAULT 'queued',
+                attempts INTEGER NOT NULL DEFAULT 0,
+                error TEXT,
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                sent_at DATETIME,
+                FOREIGN KEY(notification_id) REFERENCES notifications (id) ON DELETE SET NULL
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS ix_notification_outbox_notification_id ON notification_outbox (notification_id)",
+            "CREATE INDEX IF NOT EXISTS ix_notification_outbox_channel ON notification_outbox (channel)",
+            "CREATE INDEX IF NOT EXISTS ix_notification_outbox_status ON notification_outbox (status)",
+            """
+            CREATE TABLE IF NOT EXISTS user_notification_preferences (
+                id INTEGER NOT NULL PRIMARY KEY,
+                user_id INTEGER NOT NULL UNIQUE,
+                email_enabled BOOLEAN NOT NULL DEFAULT 0,
+                sms_enabled BOOLEAN NOT NULL DEFAULT 0,
+                whatsapp_enabled BOOLEAN NOT NULL DEFAULT 0,
+                email VARCHAR(255),
+                phone VARCHAR(32),
+                whatsapp VARCHAR(32),
+                contacts_confirmed_at DATETIME,
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(user_id) REFERENCES users (id) ON DELETE CASCADE
+            )
+            """,
+            "CREATE UNIQUE INDEX IF NOT EXISTS ix_user_notification_preferences_user_id ON user_notification_preferences (user_id)",
+        ),
+    ),
 )
 
 

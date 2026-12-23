@@ -16,7 +16,13 @@ from app.api.deps import (
 from app.db.session import get_db, get_session_factory
 from app.models.access_log import DocumentAccessLog
 from app.models.application import Application, EducationRecord, EnteredMark
-from app.models.enums import CanonicalStatus, DocumentKind, Role, RunStatus
+from app.models.enums import (
+    CanonicalStatus,
+    DocumentKind,
+    NotificationEvent,
+    Role,
+    RunStatus,
+)
 from app.models.user import User
 from app.models.validation import ValidationRun
 from app.reports.pdf import build_validation_report
@@ -45,6 +51,7 @@ from app.schemas.application import (
 )
 from app.services.access_log import AccessAction
 from app.services.audit import write_audit
+from app.services.notifications import notify, notify_status_change
 from app.services.references import new_reference
 from app.services.status import (
     canonical_status,
@@ -253,7 +260,7 @@ def create_application(
         *([_record_model(payload.class_11, 11)] if payload.class_11 is not None else []),
         _record_model(payload.class_12, 12),
     ]
-    change_status(
+    status_entry = change_status(
         application,
         CanonicalStatus.submitted,
         user,
@@ -276,6 +283,9 @@ def create_application(
         },
         request=request,
     )
+    if status_entry is not None:
+        notify_status_change(db, application, history=status_entry)
+    notify(NotificationEvent.new_application, application, db=db)
     db.commit()
     db.refresh(application)
     return _to_detail(application, admin=user.role == Role.admin.value)
@@ -437,7 +447,7 @@ def validate_application(
             user,
             "Corrections submitted for re-verification.",
         )
-    change_status(
+    status_entry = change_status(
         application,
         CanonicalStatus.processing,
         user,
@@ -456,6 +466,8 @@ def validate_application(
         detail={"documents": len(application.documents)},
         request=request,
     )
+    if status_entry is not None:
+        notify_status_change(db, application, history=status_entry)
     db.commit()
     db.refresh(run)
 

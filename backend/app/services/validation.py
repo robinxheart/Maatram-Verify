@@ -18,6 +18,7 @@ from app.models.document import AadhaarRecord, Document, ExtractedMark, OcrResul
 from app.models.enums import (
     CanonicalStatus,
     DocumentKind,
+    NotificationEvent,
     Result,
     ReviewStatus,
     RunStatus,
@@ -36,6 +37,7 @@ from app.services.consistency import (
     subject_group_checks,
 )
 from app.services.subjects import clean, normalize_subject
+from app.services.notifications import notify, notify_status_change
 from app.services.status import change_status
 from app.services.storage import read_document_bytes
 from app.validators.aadhaar import dob_comparison, mask_number, verhoeff_valid
@@ -1248,7 +1250,7 @@ def _sync_review(
     now = utcnow()
 
     if passed:
-        change_status(
+        status_entry = change_status(
             application,
             CanonicalStatus.verified,
             None,
@@ -1263,9 +1265,11 @@ def _sync_review(
                 "Closed automatically after a passing validation run."
             )
             existing.decided_at = now
+        if status_entry is not None:
+            notify_status_change(db, application, history=status_entry)
         return
 
-    change_status(
+    status_entry = change_status(
         application,
         CanonicalStatus.pending_admin_review,
         None,
@@ -1282,6 +1286,11 @@ def _sync_review(
     existing.decision_comment = None
     existing.decided_by = None
     existing.decided_at = None
+    if status_entry is not None:
+        notify_status_change(db, application, history=status_entry)
+    notify(NotificationEvent.pending_review, application, db=db)
+    if any(check.result == Result.mismatch.value for check in checks):
+        notify(NotificationEvent.document_mismatch, application, db=db)
 
 
 def _perform(db: Session, application: Application, run: ValidationRun) -> None:
@@ -1812,11 +1821,20 @@ def run_validation(run_id: int, session_factory: SessionFactory) -> None:
                 run.finished_at = utcnow()
                 failed_application = db.get(Application, run.application_id)
                 if failed_application is not None:
-                    change_status(
+                    failed_entry = change_status(
                         failed_application,
                         CanonicalStatus.pending_admin_review,
                         None,
                         "Verification could not finish. A reviewer will check the application.",
+                    )
+                    if failed_entry is not None:
+                        notify_status_change(
+                            db, failed_application, history=failed_entry
+                        )
+                    notify(
+                        NotificationEvent.verification_failure,
+                        failed_application,
+                        db=db,
                     )
                 write_audit(
                     db,

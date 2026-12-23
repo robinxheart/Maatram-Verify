@@ -62,6 +62,9 @@ def test_migrates_copy_of_seeded_database_without_data_loss(tmp_path):
     assert "schema_migrations" not in _table_names(database)
     assert "document_access_log" not in _table_names(database)
     assert "application_status_history" not in _table_names(database)
+    assert "notifications" not in _table_names(database)
+    assert "notification_outbox" not in _table_names(database)
+    assert "user_notification_preferences" not in _table_names(database)
 
     engine = create_engine(_sqlite_url(database), future=True)
     try:
@@ -72,6 +75,7 @@ def test_migrates_copy_of_seeded_database_without_data_loss(tmp_path):
             "0001_document_access_log",
             "0002_application_status_history",
             "0003_application_status_history_public_reason",
+            "0004_notifications",
         ]
         assert result.backup_path is not None
         assert result.backup_path.exists()
@@ -90,6 +94,9 @@ def test_migrates_copy_of_seeded_database_without_data_loss(tmp_path):
         assert "schema_migrations" in migrated_tables
         assert "document_access_log" in migrated_tables
         assert "application_status_history" in migrated_tables
+        assert "notifications" in migrated_tables
+        assert "notification_outbox" in migrated_tables
+        assert "user_notification_preferences" in migrated_tables
         assert "public_reason" in {
             column["name"]
             for column in inspect(engine).get_columns("application_status_history")
@@ -140,6 +147,7 @@ def test_migrates_copy_of_seeded_database_without_data_loss(tmp_path):
             "0001_document_access_log",
             "0002_application_status_history",
             "0003_application_status_history_public_reason",
+            "0004_notifications",
         ]
 
         with Session(engine) as session:
@@ -189,6 +197,7 @@ def test_minimal_legacy_database_is_backed_up_beside_file(tmp_path):
             "0001_document_access_log",
             "0002_application_status_history",
             "0003_application_status_history_public_reason",
+            "0004_notifications",
         ]
         assert result.backup_path is not None
         assert result.backup_path.parent == data_dir / "backups"
@@ -223,12 +232,16 @@ def test_init_db_skips_backup_for_empty_and_in_memory_databases(tmp_path):
             "0001_document_access_log",
             "0002_application_status_history",
             "0003_application_status_history_public_reason",
+            "0004_notifications",
         ]
         assert result.backup_path is None
         assert not (tmp_path / "backups").exists()
         fresh_tables = set(inspect(engine).get_table_names())
         assert "document_access_log" in fresh_tables
         assert "application_status_history" in fresh_tables
+        assert "notifications" in fresh_tables
+        assert "notification_outbox" in fresh_tables
+        assert "user_notification_preferences" in fresh_tables
         assert "public_reason" in {
             column["name"]
             for column in inspect(engine).get_columns("application_status_history")
@@ -243,6 +256,7 @@ def test_init_db_skips_backup_for_empty_and_in_memory_databases(tmp_path):
             "0001_document_access_log",
             "0002_application_status_history",
             "0003_application_status_history_public_reason",
+            "0004_notifications",
         ]
         assert result.backup_path is None
         memory_tables = set(inspect(memory).get_table_names())

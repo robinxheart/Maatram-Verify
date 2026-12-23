@@ -113,3 +113,59 @@ class Severity(str, Enum):
     info = "info"
     warning = "warning"
     critical = "critical"
+
+
+class NotificationEvent(str, Enum):
+    # Student events.
+    submitted = "submitted"
+    verification_progress = "verification_progress"
+    approved = "approved"
+    rejected = "rejected"
+    document_mismatch = "document_mismatch"
+    correction_requested = "correction_requested"
+    appeal_received = "appeal_received"
+    appeal_decision = "appeal_decision"
+    # Admin events.
+    new_application = "new_application"
+    suspicious_document = "suspicious_document"
+    verification_failure = "verification_failure"
+    pending_review = "pending_review"
+    new_appeal = "new_appeal"
+
+
+STUDENT_NOTIFICATION_EVENTS: frozenset[NotificationEvent] = frozenset(
+    {
+        NotificationEvent.submitted,
+        NotificationEvent.verification_progress,
+        NotificationEvent.approved,
+        NotificationEvent.rejected,
+        NotificationEvent.document_mismatch,
+        NotificationEvent.correction_requested,
+        NotificationEvent.appeal_received,
+        NotificationEvent.appeal_decision,
+    }
+)
+
+ADMIN_NOTIFICATION_EVENTS: frozenset[NotificationEvent] = frozenset(
+    {
+        NotificationEvent.new_application,
+        NotificationEvent.suspicious_document,
+        NotificationEvent.verification_failure,
+        NotificationEvent.pending_review,
+        NotificationEvent.new_appeal,
+    }
+)
+
+
+class NotificationChannel(str, Enum):
+    in_app = "in_app"
+    email = "email"
+    sms = "sms"
+    whatsapp = "whatsapp"
+
+
+class NotificationOutboxStatus(str, Enum):
+    queued = "queued"
+    sent = "sent"
+    failed = "failed"
+    skipped = "skipped"

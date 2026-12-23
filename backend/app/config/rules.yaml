@@ -312,3 +312,7 @@ evaluation:
   min_mismatch_recall: 0.85
   min_photo_accuracy: 0.90
   min_document_field_accuracy: 0.90
+
+notifications:
+  appeal_deadline_days: 30
+  short_message_max_chars: 280

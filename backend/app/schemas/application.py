@@ -6,6 +6,19 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.services.redaction import redact_value, sanitize_student_value
+
+
+class _OutputModel(BaseModel):
+    """Base for response schemas: never echo a full Aadhaar-shaped number."""
+
+    @field_validator("*", mode="after")
+    @classmethod
+    def _redact_aadhaar_shaped_values(cls, value: Any) -> Any:
+        if isinstance(value, (str, dict, list, tuple)):
+            return redact_value(value)
+        return value
+
 
 class EnteredMarkIn(BaseModel):
     subject: str = Field(min_length=1, max_length=120)
@@ -105,7 +118,7 @@ class ApplicationCreate(BaseModel):
         return value
 
 
-class MarkOut(BaseModel):
+class MarkOut(_OutputModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -115,7 +128,7 @@ class MarkOut(BaseModel):
     grade: str | None
 
 
-class EducationSummary(BaseModel):
+class EducationSummary(_OutputModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -126,10 +139,30 @@ class EducationSummary(BaseModel):
 
 
 class EducationRecordOut(EducationSummary):
-    marks: list[MarkOut] = []
+    marks: list[MarkOut] = Field(default_factory=list)
 
 
-class DocumentOut(BaseModel):
+class StudentDocumentOut(_OutputModel):
+    """Student allow-list for an attached document."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    kind: str
+    kind_label: str
+    masked_aadhaar: str | None = None
+    original_filename: str
+    mime_type: str
+    size_bytes: int
+    page_count: int
+    width: int | None
+    height: int | None
+    created_at: datetime
+
+
+class AdminDocumentOut(_OutputModel):
+    """Admin view with classifier evidence and duplicate pointers."""
+
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -147,12 +180,19 @@ class DocumentOut(BaseModel):
     created_at: datetime
 
 
-class UploadResult(BaseModel):
-    document: DocumentOut
-    warnings: list[str] = []
+class StudentUploadResult(_OutputModel):
+    document: StudentDocumentOut
+    warnings: list[str] = Field(default_factory=list)
 
 
-class ExtractOut(BaseModel):
+class AdminUploadResult(_OutputModel):
+    document: AdminDocumentOut
+    warnings: list[str] = Field(default_factory=list)
+
+
+class StudentExtractOut(_OutputModel):
+    """Student extracted mark row without OCR confidence."""
+
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -162,13 +202,18 @@ class ExtractOut(BaseModel):
     marks_obtained: float | None
     max_marks: float | None
     grade: str | None
-    confidence: float
     page: int
     corrected_subject: str | None
     corrected_marks: float | None
 
 
-class FindingOut(BaseModel):
+class AdminExtractOut(StudentExtractOut):
+    confidence: float
+
+
+class StudentFindingOut(_OutputModel):
+    """Student finding without confidence or internal rule metadata."""
+
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -183,24 +228,56 @@ class FindingOut(BaseModel):
     difference: float | None
     detail: str | None
     severity: str
+
+
+class AdminFindingOut(StudentFindingOut):
     confidence: float | None
     meta: dict[str, Any] | None = None
 
 
-class RunOut(BaseModel):
+class StudentRunOut(_OutputModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
     status: str
     overall: str | None
-    summary: dict
+    summary: dict[str, Any] = Field(default_factory=dict)
     error: str | None
     started_at: datetime | None
     finished_at: datetime | None
-    findings: list[FindingOut] = []
+    findings: list[StudentFindingOut] = Field(default_factory=list)
+
+    @field_validator("summary", mode="before")
+    @classmethod
+    def _safe_summary(cls, value: Any) -> dict[str, Any]:
+        if not isinstance(value, dict):
+            return {}
+        cleaned = sanitize_student_value(value)
+        return cleaned if isinstance(cleaned, dict) else {}
 
 
-class ApplicationOut(BaseModel):
+class AdminRunOut(_OutputModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    status: str
+    overall: str | None
+    summary: dict[str, Any] = Field(default_factory=dict)
+    error: str | None
+    started_at: datetime | None
+    finished_at: datetime | None
+    findings: list[AdminFindingOut] = Field(default_factory=list)
+
+    @field_validator("summary", mode="before")
+    @classmethod
+    def _redacted_summary(cls, value: Any) -> dict[str, Any]:
+        if not isinstance(value, dict):
+            return {}
+        cleaned = redact_value(value)
+        return cleaned if isinstance(cleaned, dict) else {}
+
+
+class ApplicationOut(_OutputModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -216,16 +293,16 @@ class ApplicationOut(BaseModel):
     status: str
     created_at: datetime
     submitted_at: datetime | None
-    classes: list[EducationSummary] = []
+    classes: list[EducationSummary] = Field(default_factory=list)
 
 
-class ReviewOut(BaseModel):
+class ReviewOut(_OutputModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
     status: str
     priority: int
-    reasons: list[str] = []
+    reasons: list[str] = Field(default_factory=list)
     run_id: int | None = None
     assigned_to_email: str | None = None
     decision_comment: str | None = None
@@ -235,15 +312,77 @@ class ReviewOut(BaseModel):
     updated_at: datetime
 
 
-class ApplicationDetail(ApplicationOut):
-    education: list[EducationRecordOut] = []
-    documents: list[DocumentOut] = []
-    latest_run: RunOut | None = None
-    extracted_marks: list[ExtractOut] = []
+class StudentApplicationDetail(ApplicationOut):
+    """Student detail: no review key, classification, confidence or metadata."""
+
+    education: list[EducationRecordOut] = Field(default_factory=list)
+    documents: list[StudentDocumentOut] = Field(default_factory=list)
+    latest_run: StudentRunOut | None = None
+    extracted_marks: list[StudentExtractOut] = Field(default_factory=list)
+
+
+class AdminApplicationDetail(ApplicationOut):
+    """Admin detail keeps internal review, classifier and verification fields."""
+
+    education: list[EducationRecordOut] = Field(default_factory=list)
+    documents: list[AdminDocumentOut] = Field(default_factory=list)
+    latest_run: AdminRunOut | None = None
+    extracted_marks: list[AdminExtractOut] = Field(default_factory=list)
     review: ReviewOut | None = None
 
 
-class ApplicationList(BaseModel):
+# Backwards-compatible aliases for internal/admin imports.
+DocumentOut = AdminDocumentOut
+UploadResult = AdminUploadResult
+ExtractOut = AdminExtractOut
+FindingOut = AdminFindingOut
+RunOut = AdminRunOut
+ApplicationDetail = AdminApplicationDetail
+
+
+class StudentAccessEventOut(_OutputModel):
+    """Student access history row: action, date/time and a neutral role label."""
+
+    action: str
+    created_at: datetime
+    role_label: str
+
+
+class AdminAccessEventOut(_OutputModel):
+    """Admin access history row with full actor, document and request fields."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    action: str
+    created_at: datetime
+    user_id: int | None = None
+    user_name: str | None = None
+    user_email: str | None = None
+    user_role: str | None = None
+    document_id: int | None = None
+    application_id: int | None = None
+    filename: str | None = None
+    ip: str | None = None
+    user_agent: str | None = None
+
+
+class StudentAccessHistory(_OutputModel):
+    items: list[StudentAccessEventOut] = Field(default_factory=list)
+    total: int
+
+
+class AdminAccessHistory(_OutputModel):
+    items: list[AdminAccessEventOut] = Field(default_factory=list)
+    total: int
+
+
+class AdminAccessPage(AdminAccessHistory):
+    page: int
+    page_size: int
+
+
+class ApplicationList(_OutputModel):
     items: list[ApplicationOut]
     total: int
 

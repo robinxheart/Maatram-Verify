@@ -277,11 +277,12 @@ function DocumentVerdicts({ run, documents }: { run: Run; documents: DocumentVer
   const pending = documents.filter((document) => document.status === "pending").length;
 
   function markCounts(document: DocumentVerdict) {
-    const related = run.findings.filter(
-      (finding) =>
-        finding.category === "mark" &&
-        Number((finding.meta ?? {}).document_id) === document.id,
-    );
+    const related = run.findings.filter((finding) => {
+      if (finding.category !== "mark") return false;
+      const meta = finding.meta;
+      if (!meta || typeof meta !== "object") return false;
+      return Number(meta.document_id) === document.id;
+    });
     return {
       matched: related.filter((finding) => finding.result === "match").length,
       mismatched: related.filter((finding) => finding.result === "mismatch").length,

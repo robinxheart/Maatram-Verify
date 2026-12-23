@@ -211,6 +211,18 @@ documents:
     father_name: Father's name
     first_graduate: First graduate status
 
+preview:
+  # Server-rendered JPEG previews. Original document bytes are never returned
+  # by the preview endpoint; PDF previews show only the first page.
+  max_dimension: 1280
+  jpeg_quality: 78
+  pdf_dpi: 110
+  # Aadhaar previews are masked only when the 12-digit number is located
+  # confidently; otherwise the inline SVG fallback is returned.
+  aadhaar_min_word_confidence: 55
+  aadhaar_max_gap_factor: 1.5
+  mask_padding: 4
+
 aadhaar:
   number_length: 12
   mask_prefix: "XXXX XXXX"

@@ -1,5 +1,6 @@
 """Import every model so SQLAlchemy's registry resolves relationships."""
 
+from app.models.access_log import DocumentAccessLog
 from app.models.accuracy import AccuracyRun
 from app.models.application import Application, EducationRecord, EnteredMark
 from app.models.base import Base
@@ -14,6 +15,7 @@ __all__ = [
     "AuditLog",
     "Base",
     "Document",
+    "DocumentAccessLog",
     "EducationRecord",
     "EnteredMark",
     "ExtractedMark",

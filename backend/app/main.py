@@ -10,7 +10,9 @@ from app import __version__
 from app.api.routes import admin, applications, auth, documents, meta
 from app.core.config import get_settings, rules
 from app.db.init_db import init_db
+from app.db.session import SessionLocal
 from app.ocr.runtime import log_tesseract_startup
+from app.services.encryption_audit import audit_encryption
 
 logger = logging.getLogger("maatram")
 
@@ -26,8 +28,32 @@ async def lifespan(_: FastAPI):
 
         if seed_if_empty():
             logger.info("Seeded the demo data into an empty database")
+    _log_encryption_audit()
     logger.info("Maatram Verify %s ready", __version__)
     yield
+
+
+def _log_encryption_audit() -> None:
+    session = None
+    try:
+        session = SessionLocal()
+        report = audit_encryption(session=session)
+        if report.ok:
+            logger.info(
+                "Encryption audit passed: %s stored file(s) decrypt with FERNET_KEY",
+                report.files_checked,
+            )
+        else:
+            logger.warning(
+                "Encryption audit found %s issue(s):\n%s",
+                len(report.issues),
+                report.format_report(),
+            )
+    except Exception:  # noqa: BLE001 - a broken audit must not stop the API
+        logger.exception("Encryption audit could not be completed")
+    finally:
+        if session is not None:
+            session.close()
 
 
 def create_app() -> FastAPI:

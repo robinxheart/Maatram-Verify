@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import os
 import sys
 from pathlib import Path
@@ -7,6 +8,7 @@ from pathlib import Path
 os.environ["APP_ENV"] = "test"
 os.environ.setdefault("DATABASE_URL", "sqlite://")
 os.environ.setdefault("SECRET_KEY", "test-only-secret-key-not-used-in-production")
+os.environ["FERNET_KEY"] = base64.urlsafe_b64encode(b"0" * 32).decode()
 os.environ.setdefault(
     "UPLOAD_DIR", str(Path(__file__).resolve().parent / "_uploads")
 )

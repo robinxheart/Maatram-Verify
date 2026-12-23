@@ -7,9 +7,10 @@ The three-minute walkthrough changes two records:
 * one review item is approved with a note.
 
 This script returns both to the seeded state, removes the resulting audit
-entries and clears the sign-in/download noise created by the demo browser
-sessions. The other seeded applications, their runs, supporting documents and
-the nine-item queue are left untouched, so the references stay stable between
+entries, clears the sign-in/download noise created by the demo browser
+sessions and clears the document access history recorded during the demo.
+The other seeded applications, their runs, supporting documents and the
+nine-item queue are left untouched, so the references stay stable between
 rehearsals.
 
 Usage:
@@ -26,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from sqlalchemy import delete, func, select  # noqa: E402
 
 from app.db.session import SessionLocal  # noqa: E402
+from app.models.access_log import DocumentAccessLog  # noqa: E402
 from app.models.application import Application  # noqa: E402
 from app.models.enums import ApplicationStatus, ReviewStatus  # noqa: E402
 from app.models.review import AuditLog, ReviewItem  # noqa: E402
@@ -85,6 +87,7 @@ def main() -> int:
         delete(AuditLog).where(AuditLog.action == "report.downloaded")
     ).rowcount
     logins = db.execute(delete(AuditLog).where(AuditLog.action == "auth.login")).rowcount
+    access_noise = db.execute(delete(DocumentAccessLog)).rowcount
 
     db.commit()
     print(
@@ -99,6 +102,7 @@ def main() -> int:
         f"{app1_audit} app-1 entries, {review_audit} review entries,",
         f"{downloads} downloads, {logins} sign-ins",
     )
+    print(f"Document access history cleared: {access_noise} entries")
     open_items = (
         db.scalar(
             select(func.count())

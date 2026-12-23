@@ -1,14 +1,15 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timedelta, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_admin
 from app.core.config import rules
 from app.db.session import get_db, get_session_factory
+from app.models.access_log import DocumentAccessLog
 from app.models.accuracy import AccuracyRun
 from app.models.application import Application
 from app.models.document import Document, ExtractedMark
@@ -17,13 +18,21 @@ from app.models.review import AuditLog, ReviewItem
 from app.models.user import User
 from app.models.validation import Finding, ValidationRun
 from app.schemas.application import (
+    AdminAccessEventOut,
+    AdminAccessPage,
     ApplicationList,
     ApplicationOut,
     MarkCorrection,
     ReviewDecision,
 )
+from app.services.access_log import (
+    ACCESS_ACTION_SET,
+    AccessAction,
+    log_document_access,
+)
 from app.services.audit import write_audit
 from app.services.evaluation import latest_run_summary, run_evaluation
+from app.services.redaction import redact_value
 from app.services.validation import run_validation
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -381,6 +390,14 @@ def correct_extracted_mark(
     application.status = ApplicationStatus.processing.value
     db.add(run)
     db.flush()
+    log_document_access(
+        db,
+        action=AccessAction.correct_value,
+        user=admin,
+        document=document,
+        request=request,
+        commit=False,
+    )
     write_audit(
         db,
         action="mark.corrected",
@@ -471,13 +488,83 @@ def audit_log(
                 "entity_id": row.entity_id,
                 "application_id": row.application_id,
                 "actor_email": row.actor_email,
-                "detail": row.detail or {},
+                "detail": redact_value(row.detail or {}),
                 "ip": row.ip,
                 "created_at": row.created_at.isoformat(),
             }
             for row in rows
         ],
     }
+
+
+@router.get("/document-access", response_model=AdminAccessPage)
+def document_access_log(
+    db: Session = Depends(get_db),
+    _: User = Depends(require_admin),
+    document_id: int | None = None,
+    user: str | None = Query(default=None, max_length=120),
+    action: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    application_id: int | None = None,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+) -> AdminAccessPage:
+    if action and action not in ACCESS_ACTION_SET:
+        raise HTTPException(status_code=422, detail="Unknown access action.")
+    if date_from and date_to and date_from > date_to:
+        raise HTTPException(
+            status_code=422, detail="date_from must be on or before date_to."
+        )
+
+    conditions = []
+    if document_id is not None:
+        conditions.append(DocumentAccessLog.document_id == document_id)
+    if application_id is not None:
+        conditions.append(DocumentAccessLog.application_id == application_id)
+    if action:
+        conditions.append(DocumentAccessLog.action == action)
+    if user and user.strip():
+        term = user.strip()
+        like = f"%{term}%"
+        user_conditions = [
+            DocumentAccessLog.user_name.ilike(like),
+            DocumentAccessLog.user_email.ilike(like),
+        ]
+        if term.isdigit():
+            user_conditions.append(DocumentAccessLog.user_id == int(term))
+        conditions.append(or_(*user_conditions))
+    if date_from is not None:
+        conditions.append(
+            DocumentAccessLog.created_at
+            >= datetime.combine(date_from, time.min, tzinfo=timezone.utc)
+        )
+    if date_to is not None:
+        conditions.append(
+            DocumentAccessLog.created_at
+            < datetime.combine(
+                date_to + timedelta(days=1), time.min, tzinfo=timezone.utc
+            )
+        )
+
+    statement = select(DocumentAccessLog).where(*conditions)
+    total = db.scalar(select(func.count()).select_from(statement.subquery())) or 0
+    rows = list(
+        db.scalars(
+            statement.order_by(
+                DocumentAccessLog.created_at.desc(),
+                DocumentAccessLog.id.desc(),
+            )
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+    )
+    return AdminAccessPage(
+        items=[AdminAccessEventOut.model_validate(row) for row in rows],
+        total=total,
+        page=page,
+        page_size=page_size,
+    )
 
 
 def _run_headline(run: AccuracyRun) -> dict:

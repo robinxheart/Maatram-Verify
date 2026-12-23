@@ -375,7 +375,7 @@ def upload(
 
 
 def test_auto_upload_uses_the_classifier_and_records_its_evidence(
-    client, student_headers, monkeypatch
+    client, student_headers, admin_headers, monkeypatch
 ):
     application_id = create_application(client, student_headers)
     monkeypatch.setattr(
@@ -397,8 +397,15 @@ def test_auto_upload_uses_the_classifier_and_records_its_evidence(
     document = response.json()["document"]
     assert document["kind"] == "marksheet_11"
     assert document["kind_label"] == "Class 11 mark sheet"
-    assert document["classification"]["method"] == "keyword"
-    assert document["classification"]["requested"] == "auto"
+    assert "classification" not in document
+    assert "duplicate_of_id" not in document
+
+    admin_detail = client.get(
+        f"/api/applications/{application_id}", headers=admin_headers
+    ).json()
+    admin_document = admin_detail["documents"][0]
+    assert admin_document["classification"]["method"] == "keyword"
+    assert admin_document["classification"]["requested"] == "auto"
 
     session = TestingSession()
     audit = session.scalars(
@@ -418,7 +425,9 @@ def test_auto_upload_rejects_unidentified_content(client, student_headers, monke
     assert "could not be identified" in response.json()["detail"]
 
 
-def test_student_override_wins_over_the_classifier(client, student_headers, monkeypatch):
+def test_student_override_wins_over_the_classifier(
+    client, student_headers, admin_headers, monkeypatch
+):
     application_id = create_application(client, student_headers)
     monkeypatch.setattr(
         documents_route,
@@ -429,18 +438,29 @@ def test_student_override_wins_over_the_classifier(client, student_headers, monk
     assert response.status_code == 201, response.text
     document = response.json()["document"]
     assert document["kind"] == "marksheet_10"
-    assert document["classification"]["method"] == "override"
-    assert document["classification"]["requested"] == "marksheet_10"
+    assert "classification" not in document
+    admin_detail = client.get(
+        f"/api/applications/{application_id}", headers=admin_headers
+    ).json()
+    classification = admin_detail["documents"][0]["classification"]
+    assert classification["method"] == "override"
+    assert classification["requested"] == "marksheet_10"
 
 
-def test_legacy_marksheet_kind_still_means_class_12(client, student_headers):
+def test_legacy_marksheet_kind_still_means_class_12(
+    client, student_headers, admin_headers
+):
     application_id = create_application(client, student_headers)
     response = upload(client, student_headers, application_id, "marksheet", "sheet.png")
     assert response.status_code == 201, response.text
     document = response.json()["document"]
     assert document["kind"] == "marksheet_12"
     assert document["kind_label"] == "Class 12 mark sheet"
-    assert document["classification"]["legacy_alias"] is True
+    assert "classification" not in document
+    admin_detail = client.get(
+        f"/api/applications/{application_id}", headers=admin_headers
+    ).json()
+    assert admin_detail["documents"][0]["classification"]["legacy_alias"] is True
 
 
 def test_single_slot_replaces_a_supporting_document(client, student_headers):
@@ -919,7 +939,7 @@ def test_supporting_document_name_mismatch_is_reported(
     assert any(item["result"] == "mismatch" for item in name_findings)
 
 def test_father_name_match_and_mismatch_on_certificates(
-    client, student_headers, monkeypatch
+    client, student_headers, admin_headers, monkeypatch
 ):
     _, agreeing = validate_with(
         client,
@@ -938,8 +958,10 @@ def test_father_name_match_and_mismatch_on_certificates(
     father = finding(run, "Father's name")
     assert father["category"] == "consistency"
     assert father["result"] == "match"
+    assert "meta" not in father
+    assert "confidence" not in father
 
-    _, differing = validate_with(
+    differing_id, differing = validate_with(
         client,
         student_headers,
         monkeypatch,
@@ -958,7 +980,15 @@ def test_father_name_match_and_mismatch_on_certificates(
     assert father["severity"] == "critical"
     assert father["uploaded_value"] == "Suresh Kumar"
     assert "does not match the application" in father["detail"]
-    assert "father's name" in father["meta"]["clause"]
+    assert "meta" not in father
+    assert "confidence" not in father
+
+    admin_detail = client.get(
+        f"/api/applications/{differing_id}", headers=admin_headers
+    ).json()
+    admin_father = finding(admin_detail["latest_run"], "Father's name")
+    assert "father's name" in admin_father["meta"]["clause"]
+    assert admin_father["confidence"] is not None
 
 
 def test_aadhaar_address_mismatch_is_a_warning(client, student_headers, monkeypatch):

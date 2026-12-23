@@ -63,22 +63,43 @@ def test_magic_bytes_not_extension(client, student_headers):
     assert "not a PDF" in response.json()["detail"]
 
 
-def test_exact_duplicate_is_flagged(client, student_headers):
+def test_exact_duplicate_is_flagged(client, student_headers, admin_headers):
     application_id = create_application(client, student_headers)
     png = make_png()
     first = upload(client, student_headers, application_id, png, "sheet.png")
     second = upload(client, student_headers, application_id, png, "sheet-copy.png")
     assert first.status_code == 201 and second.status_code == 201
-    assert second.json()["document"]["duplicate_of_id"] == first.json()["document"]["id"]
     assert second.json()["warnings"]
+    student_document = second.json()["document"]
+    assert "duplicate_of_id" not in student_document
+    assert "classification" not in student_document
+
+    admin_detail = client.get(
+        f"/api/applications/{application_id}", headers=admin_headers
+    ).json()
+    duplicate = next(
+        document
+        for document in admin_detail["documents"]
+        if document["original_filename"] == "sheet-copy.png"
+    )
+    assert duplicate["duplicate_of_id"] == first.json()["document"]["id"]
 
 
-def test_near_duplicate_is_flagged(client, student_headers):
+def test_near_duplicate_is_flagged(client, student_headers, admin_headers):
     application_id = create_application(client, student_headers)
     first = upload(client, student_headers, application_id, make_png(colour=(220, 210, 190)), "a.png")
     second = upload(client, student_headers, application_id, make_png(colour=(221, 211, 191)), "b.png")
     assert first.status_code == 201 and second.status_code == 201
-    assert second.json()["document"]["duplicate_of_id"] is not None
+    assert "duplicate_of_id" not in second.json()["document"]
+    admin_detail = client.get(
+        f"/api/applications/{application_id}", headers=admin_headers
+    ).json()
+    near = next(
+        document
+        for document in admin_detail["documents"]
+        if document["original_filename"] == "b.png"
+    )
+    assert near["duplicate_of_id"] is not None
 
 
 def test_photo_replaces_previous(client, student_headers):
@@ -94,18 +115,24 @@ def test_photo_replaces_previous(client, student_headers):
 
 def test_document_is_private(client, student_headers, other_headers, admin_headers):
     application_id = create_application(client, student_headers)
-    uploaded = upload(client, student_headers, application_id, make_png(), "sheet.png").json()
+    original = make_png()
+    uploaded = upload(client, student_headers, application_id, original, "sheet.png").json()
     document_id = uploaded["document"]["id"]
 
     own = client.get(f"/api/documents/{document_id}/file", headers=student_headers)
-    assert own.status_code == 200
-    assert own.headers["cache-control"] == "private, no-store"
+    assert own.status_code == 403
 
     other = client.get(f"/api/documents/{document_id}/file", headers=other_headers)
     assert other.status_code == 403
 
+    anonymous = client.get(f"/api/documents/{document_id}/file")
+    assert anonymous.status_code == 401
+
     admin = client.get(f"/api/documents/{document_id}/file", headers=admin_headers)
     assert admin.status_code == 200
+    assert admin.content == original
+    assert admin.headers["cache-control"] == "private, no-store"
+    assert admin.headers["content-disposition"].startswith("inline;")
 
 
 def test_delete_removes_file(client, student_headers):

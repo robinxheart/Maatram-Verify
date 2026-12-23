@@ -7,7 +7,7 @@ import { formatDate } from "../lib/query";
 import { Button, SectionCard, StatusBadge } from "./ui";
 
 export function ReviewPanel({ application }: { application: ApplicationDetail }) {
-  const review = application.review;
+  const review = application.review ?? null;
   const queryClient = useQueryClient();
   const [comment, setComment] = useState("");
   const [error, setError] = useState<string | null>(null);

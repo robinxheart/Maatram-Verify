@@ -76,6 +76,20 @@ Notes:
   touched. Set it to `false` afterwards if you prefer explicit control.
 - Leave `TESSERACT_CMD` unset in the image — Tesseract is installed and on
   `PATH`. It exists for local Windows installs.
+- `FERNET_KEY` is required in every environment, including local development.
+  The backend never generates or loads a fallback key; set the same key you
+  used before whenever the database or uploads already exist, or stored
+  documents cannot be decrypted. On your machine, put it in `backend/.env` or
+  the shell environment before running the server or scripts.
+- Pending additive migrations run automatically at startup. Before applying
+  them to an existing SQLite database, the backend writes a copy with the
+  SQLite backup API to `backups/` beside the database file (for example
+  `/var/data/backups/` when `DATABASE_URL=sqlite:////var/data/admissions.db`).
+  Keep the persistent disk large enough for these backups.
+- To check stored encryption at any time, run `python scripts/audit_encryption.py`
+  from `backend/`. It decrypts every stored file recursively, checks each
+  document row's encrypted flag, prints a report and exits non-zero on any
+  issue. The same check is logged at startup without blocking the server.
 - Optional tuning variables: `ACCESS_TOKEN_EXPIRE_MINUTES` (default `120`),
   `MAX_UPLOAD_MB` (`15`), `OCR_ENGINE` (`tesseract`), `LOGIN_RATE_LIMIT` (`8`),
   `LOGIN_RATE_WINDOW_SECONDS` (`300`). The full list with comments is in
@@ -160,7 +174,7 @@ Then run the frontend with `npm run dev` from `frontend/` and leave
 |---|---|
 | Browser says `Cannot reach the server` | `VITE_API_URL` missing or wrong on Vercel, or the Render service is asleep/failed. Recheck the URL and redeploy the frontend after changing it. |
 | CORS error in the browser console | `CORS_ORIGINS` does not exactly match the frontend origin (scheme, host, port, no trailing slash). Update it and restart Render. |
-| 500 on first boot with missing settings | `APP_ENV=production` requires both `SECRET_KEY` and `FERNET_KEY`. Add them and redeploy. |
+| 500 on first boot with missing settings | `FERNET_KEY` is required in every environment (and `SECRET_KEY` in production). Add them and redeploy. |
 | Demo data missing after deploy | `SEED_ON_START` is false, or the database already contains users/applications (seed is intentionally skipped). Check the Render logs. |
 | Uploads or applications disappear after redeploy | No persistent disk attached, or the disk is mounted somewhere other than `/var/data`. Recheck the mount path and `DATABASE_URL` / `STORAGE_DIR`. |
 | `/health` shows Tesseract unavailable | The container was not built from `backend/Dockerfile`, or the build failed during the `apt-get` step. Rebuild and check logs. |

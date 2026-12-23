@@ -62,7 +62,7 @@ export interface DocumentRecord {
   id: number;
   kind: DocumentKind;
   kind_label: string;
-  classification: Record<string, unknown> | null;
+  classification?: Record<string, unknown> | null;
   masked_aadhaar: string | null;
   original_filename: string;
   mime_type: string;
@@ -70,7 +70,7 @@ export interface DocumentRecord {
   page_count: number;
   width: number | null;
   height: number | null;
-  duplicate_of_id: number | null;
+  duplicate_of_id?: number | null;
   created_at: string;
 }
 
@@ -92,8 +92,8 @@ export interface Finding {
   difference: number | null;
   detail: string | null;
   severity: string;
-  confidence: number | null;
-  meta: Record<string, unknown> | null;
+  confidence?: number | null;
+  meta?: Record<string, unknown> | null;
 }
 
 export interface IdentityMatrixValue {
@@ -103,7 +103,7 @@ export interface IdentityMatrixValue {
   filename: string | null;
   value: string;
   status: string;
-  similarity: number | null;
+  similarity?: number | null;
 }
 
 export interface IdentityMatrixField {
@@ -165,10 +165,40 @@ export interface ExtractMark {
   marks_obtained: number | null;
   max_marks: number | null;
   grade: string | null;
-  confidence: number;
+  confidence?: number | null;
   page: number;
   corrected_subject: string | null;
   corrected_marks: number | null;
+}
+
+export interface ExtractedDocumentMark {
+  id: number;
+  subject: string;
+  subject_raw: string;
+  subject_norm: string | null;
+  marks: number | null;
+  marks_obtained: number | null;
+  max_marks: number | null;
+  grade: string | null;
+  page: number;
+  corrected_subject: string | null;
+  corrected_marks: number | null;
+  corrected: boolean;
+  confidence?: number | null;
+  bbox?: unknown;
+}
+
+export interface ExtractedDocument {
+  document_id: number;
+  kind: string;
+  kind_label: string;
+  masked_aadhaar: string | null;
+  values: Record<string, unknown>;
+  marks: ExtractedDocumentMark[];
+  engine?: string | null;
+  ocr_status?: string;
+  confidence?: Record<string, unknown>;
+  warnings?: unknown[];
 }
 
 export interface DocumentVerdict {
@@ -180,7 +210,7 @@ export interface DocumentVerdict {
   findings: number;
   critical: number;
   warnings: number;
-  classification: Record<string, unknown> | null;
+  classification?: Record<string, unknown> | null;
   masked_aadhaar: string | null;
 }
 
@@ -208,7 +238,59 @@ export interface ApplicationDetail extends Application {
   documents: DocumentRecord[];
   latest_run: Run | null;
   extracted_marks: ExtractMark[];
-  review: ApplicationReview | null;
+  review?: ApplicationReview | null;
+}
+
+export interface StudentAccessEvent {
+  action: string;
+  created_at: string;
+  role_label: string;
+}
+
+export interface AdminAccessEvent {
+  id: number;
+  action: string;
+  created_at: string;
+  user_id: number | null;
+  user_name: string | null;
+  user_email: string | null;
+  user_role: string | null;
+  document_id: number | null;
+  application_id: number | null;
+  filename: string | null;
+  ip: string | null;
+  user_agent: string | null;
+}
+
+export interface StudentAccessHistory {
+  items: StudentAccessEvent[];
+  total: number;
+}
+
+export interface AdminAccessHistory {
+  items: AdminAccessEvent[];
+  total: number;
+}
+
+export interface AdminAccessPage extends AdminAccessHistory {
+  page: number;
+  page_size: number;
+}
+
+export interface AdminDocumentAccessParams {
+  document_id?: number;
+  application_id?: number;
+  user?: string;
+  action?: string;
+  date_from?: string;
+  date_to?: string;
+  page?: number;
+  page_size?: number;
+}
+
+export interface DocumentPreview {
+  blob: Blob;
+  hidden: boolean;
 }
 
 export interface ReviewQueueItem {
@@ -641,15 +723,75 @@ export function uploadDocument(
   });
 }
 
-export async function documentBlob(documentId: number): Promise<Blob> {
+function authHeaders(): Headers {
   const headers = new Headers();
   const token = getToken();
   if (token) headers.set("Authorization", `Bearer ${token}`);
-  const response = await fetch(`${API_BASE}/documents/${documentId}/file`, { headers });
-  if (!response.ok) {
-    throw new ApiError(response.status, "Could not open the stored file.");
+  return headers;
+}
+
+async function fetchBlob(
+  path: string,
+  fallback: string,
+): Promise<{ blob: Blob; response: Response }> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, { headers: authHeaders() });
+  } catch {
+    throw new ApiError(0, "Cannot reach the server. Check that the API is running.");
   }
-  return response.blob();
+  if (response.status === 401) {
+    setToken(null);
+    window.dispatchEvent(new Event("maatram:unauthorized"));
+  }
+  if (!response.ok) {
+    let detail = fallback;
+    try {
+      const body = (await response.json()) as { detail?: unknown };
+      if (body?.detail) detail = formatDetail(body.detail);
+    } catch {
+      /* the server did not send JSON */
+    }
+    throw new ApiError(response.status, detail);
+  }
+  return { blob: await response.blob(), response };
+}
+
+export async function documentPreview(documentId: number): Promise<DocumentPreview> {
+  const { blob, response } = await fetchBlob(
+    `/documents/${documentId}/preview`,
+    "The preview could not be prepared.",
+  );
+  const contentType = (response.headers.get("content-type") ?? blob.type ?? "")
+    .split(";")[0]
+    .trim()
+    .toLowerCase();
+  return {
+    blob,
+    hidden:
+      response.headers.get("x-preview-hidden") === "true" ||
+      contentType === "image/svg+xml",
+  };
+}
+
+export async function documentBlob(documentId: number): Promise<Blob> {
+  const { blob } = await fetchBlob(
+    `/documents/${documentId}/file`,
+    "Could not open the stored file.",
+  );
+  return blob;
+}
+
+export async function documentDownloadBlob(documentId: number): Promise<Blob> {
+  const { blob } = await fetchBlob(
+    `/documents/${documentId}/file?download=1`,
+    "Could not download the stored file.",
+  );
+  return blob;
+}
+
+export function documentExtracted(documentId: number): Promise<ExtractedDocument> {
+  return request<ExtractedDocument>(`/documents/${documentId}/extracted`);
 }
 
 export async function reportBlob(applicationId: number | string): Promise<Blob> {
@@ -697,6 +839,8 @@ export const api = {
     return request<ApplicationList>(`/applications${suffix}`);
   },
   application: (id: number | string) => request<ApplicationDetail>(`/applications/${id}`),
+  applicationDocumentAccess: (id: number | string) =>
+    request<StudentAccessHistory | AdminAccessHistory>(`/applications/${id}/document-access`),
   validateApplication: (id: number | string) =>
     request<Run>(`/applications/${id}/validate`, { method: "POST" }),
   deleteDocument: (documentId: number) =>
@@ -728,6 +872,23 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   adminOverview: () => request<AdminOverview>("/admin/overview"),
+  adminDocumentAccess: (params: AdminDocumentAccessParams = {}) => {
+    const query = new URLSearchParams();
+    if (params.document_id !== undefined) {
+      query.set("document_id", String(params.document_id));
+    }
+    if (params.application_id !== undefined) {
+      query.set("application_id", String(params.application_id));
+    }
+    if (params.user) query.set("user", params.user);
+    if (params.action) query.set("action", params.action);
+    if (params.date_from) query.set("date_from", params.date_from);
+    if (params.date_to) query.set("date_to", params.date_to);
+    if (params.page) query.set("page", String(params.page));
+    if (params.page_size) query.set("page_size", String(params.page_size));
+    const suffix = query.toString() ? `?${query}` : "";
+    return request<AdminAccessPage>(`/admin/document-access${suffix}`);
+  },
   reviews: (status = "active", page = 1) =>
     request<ReviewQueue>(`/admin/reviews?status=${status}&page=${page}`),
   decideReview: (reviewId: number, decision: "approve" | "reject", comment: string) =>

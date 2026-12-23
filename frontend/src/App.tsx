@@ -13,6 +13,7 @@ import { AdminApplicationsPage } from "./pages/admin/AdminApplicationsPage";
 import { ReviewQueuePage } from "./pages/admin/ReviewQueuePage";
 import { AccuracyPage } from "./pages/admin/AccuracyPage";
 import { AuditPage } from "./pages/admin/AuditPage";
+import { DocumentAccessPage } from "./pages/admin/DocumentAccessPage";
 
 function HomeRedirect() {
   const { user, state } = useAuth();
@@ -141,6 +142,14 @@ export default function App() {
         element={
           <ProtectedRoute role="admin">
             <AuditPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/admin/document-access"
+        element={
+          <ProtectedRoute role="admin">
+            <DocumentAccessPage />
           </ProtectedRoute>
         }
       />

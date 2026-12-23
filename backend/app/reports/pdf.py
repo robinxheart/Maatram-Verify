@@ -26,6 +26,8 @@ from reportlab.platypus import (
     TableStyle,
 )
 
+from app.validators.aadhaar import redact_text
+
 INK = colors.HexColor("#171610")
 INK_SOFT = colors.HexColor("#3a372f")
 MUTED = colors.HexColor("#6e695c")
@@ -225,8 +227,12 @@ def _base_styles() -> dict[str, ParagraphStyle]:
     }
 
 
+def _redact(value: object) -> str:
+    return redact_text("" if value is None else str(value))
+
+
 def _p(text: object, style: ParagraphStyle) -> Paragraph:
-    return Paragraph(escape("" if text is None else str(text)), style)
+    return Paragraph(escape(_redact(text)), style)
 
 
 def _table_style(header: bool = True, zebra: bool = False, row_count: int = 0) -> TableStyle:
@@ -285,7 +291,7 @@ def _overall_tone(overall: str | None) -> tuple[colors.Color, colors.Color]:
 
 
 def _page_drawing(application, run, styles):
-    reference = application.reference
+    reference = _redact(application.reference)
     issued = datetime.now(timezone.utc).strftime("%d %b %Y, %H:%M UTC")
     kicker = _p("MAATRAM VERIFY · ADMISSION DOCUMENT VALIDATION", styles["kicker"])
     title = _p("Validation report", styles["title"])
@@ -319,7 +325,9 @@ def _summary_block(application, run, styles):
     summary = run.summary or {}
     overall = run.overall or "review"
     tone, wash = _overall_tone(overall)
-    verdict = summary.get("verdict") or "The checks are recorded in this report."
+    verdict = _redact(
+        summary.get("verdict") or "The checks are recorded in this report."
+    )
 
     stats = Table(
         [
@@ -573,7 +581,12 @@ def _identity_checks_block(run, styles):
                 _p(finding.uploaded_value or "—", styles["td"]),
                 Paragraph(
                     f'{_result_label(finding.result)}'
-                    + (f'<br/><font color="{MUTED.hexval()}" size="6.8">{escape(str(measured))}</font>' if measured else ""),
+                    + (
+                        f'<br/><font color="{MUTED.hexval()}" size="6.8">'
+                        f"{escape(_redact(measured))}</font>"
+                        if measured
+                        else ""
+                    ),
                     styles["td"],
                 ),
             ]
@@ -712,9 +725,9 @@ def _document_verdicts_block(run, styles) -> list:
         rows.append(
             [
                 Paragraph(
-                    f"<b>{escape(str(document.get('label') or 'Document'))}</b><br/>"
+                    f"<b>{escape(_redact(document.get('label') or 'Document'))}</b><br/>"
                     f'<font color="{MUTED.hexval()}" size="6.8">'
-                    f"{escape(str(document.get('filename') or ''))}</font>",
+                    f"{escape(_redact(document.get('filename') or ''))}</font>",
                     styles["td"],
                 ),
                 _result_para(str(document.get("status") or "pending"), styles["td"]),
@@ -831,8 +844,8 @@ def _matrix_values(values: list[dict], styles, *, empty: str) -> Paragraph:
         return _p(empty, styles["small"])
     lines = []
     for value in values:
-        source = escape(str(value.get("source") or ""))
-        text = escape(str(value.get("value") or "—"))
+        source = escape(_redact(value.get("source") or ""))
+        text = escape(_redact(value.get("value") or "—"))
         lines.append(
             f'{text}<br/><font color="{MUTED.hexval()}" size="6.5">{source}</font>'
         )
@@ -861,9 +874,9 @@ def _identity_matrix_block(run, styles) -> list:
         rows.append(
             [
                 Paragraph(
-                    f"<b>{escape(str(field.get('label') or field.get('field') or ''))}</b><br/>"
+                    f"<b>{escape(_redact(field.get('label') or field.get('field') or ''))}</b><br/>"
                     f'<font color="{MUTED.hexval()}" size="6.5">'
-                    f"{escape(str(field.get('detail') or ''))}</font>",
+                    f"{escape(_redact(field.get('detail') or ''))}</font>",
                     styles["td"],
                 ),
                 _p(application_value.get("value") if application_value else "—", styles["td"]),
@@ -923,7 +936,7 @@ def build_validation_report(application, run) -> bytes:
         rightMargin=MARGIN_X,
         topMargin=MARGIN_TOP,
         bottomMargin=MARGIN_BOTTOM,
-        title=f"{application.reference} · Validation report",
+        title=f"{_redact(application.reference)} · Validation report",
         author="Maatram Verify",
         subject="Admission document validation",
         creator="Maatram Verify deterministic pipeline",
@@ -938,7 +951,8 @@ def build_validation_report(application, run) -> bytes:
             canvas.drawString(
                 MARGIN_X,
                 PAGE_H - 28,
-                f"{application.reference} · {application.applicant_name} · Validation report",
+                f"{_redact(application.reference)} · "
+                f"{_redact(application.applicant_name)} · Validation report",
             )
             canvas.drawRightString(
                 PAGE_W - MARGIN_X, PAGE_H - 28, f"Run #{run.id}"

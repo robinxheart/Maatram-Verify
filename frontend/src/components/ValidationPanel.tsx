@@ -30,10 +30,17 @@ function ExtractedMarks({
   const [value, setValue] = useState("");
   const [error, setError] = useState<string | null>(null);
 
+  const confidenceValues = marks
+    .map((mark) => mark.confidence)
+    .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
   const average =
-    marks.length > 0
-      ? Math.round(marks.reduce((total, mark) => total + mark.confidence, 0) / marks.length)
-      : 0;
+    confidenceValues.length > 0
+      ? Math.round(
+          confidenceValues.reduce((total, value) => total + value, 0) /
+            confidenceValues.length,
+        )
+      : null;
+  const showConfidence = canCorrect;
 
   const correction = useMutation({
     mutationFn: ({
@@ -111,8 +118,9 @@ function ExtractedMarks({
       <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-1 px-5 py-2.5">
         <h3 className="label">Read from the mark sheet</h3>
         <span className="mono text-[10.5px] text-muted">
-          {marks.length} row{marks.length === 1 ? "" : "s"} · {average}% mean confidence
-          {engine ? ` · ${engine}` : ""}
+          {marks.length} row{marks.length === 1 ? "" : "s"}
+          {canCorrect && average !== null ? ` · ${average}% mean confidence` : ""}
+          {canCorrect && engine ? ` · ${engine}` : ""}
         </span>
       </div>
       {canCorrect ? (
@@ -137,9 +145,14 @@ function ExtractedMarks({
               <th scope="col" className="text-right">
                 Out of
               </th>
-              <th scope="col" className={clsx("text-right", canCorrect ? "w-[112px]" : "w-[132px]")}>
-                Confidence
-              </th>
+              {showConfidence ? (
+                <th
+                  scope="col"
+                  className={clsx("text-right", canCorrect ? "w-[112px]" : "w-[132px]")}
+                >
+                  Confidence
+                </th>
+              ) : null}
               {canCorrect ? (
                 <th scope="col" className="w-[92px] text-right">
                   Correct
@@ -152,7 +165,11 @@ function ExtractedMarks({
               const effectiveSubject =
                 mark.corrected_subject ?? mark.subject_norm ?? mark.subject_raw;
               const effectiveMark = mark.corrected_marks ?? mark.marks_obtained;
-              const tone = confidenceTone(mark.confidence, floor);
+              const confidence =
+                typeof mark.confidence === "number" && Number.isFinite(mark.confidence)
+                  ? mark.confidence
+                  : null;
+              const tone = confidence !== null ? confidenceTone(confidence, floor) : null;
               const editing = canCorrect && editingId === mark.id;
               return (
                 <tr key={mark.id}>
@@ -201,39 +218,43 @@ function ExtractedMarks({
                     )}
                   </td>
                   <td className="num text-muted">{mark.max_marks ?? "—"}</td>
-                  <td>
-                    {editing ? (
-                      <span className="block text-right text-[10.5px] text-muted">
-                        re-runs checks
-                      </span>
-                    ) : (
-                      <div className="flex items-center justify-end gap-2">
-                        <span
-                          className={clsx(
-                            "h-[3px] w-10 overflow-hidden rounded-full bg-paper-deep",
-                            tone === "warn" && "bg-warn-wash",
-                          )}
-                          aria-hidden="true"
-                        >
+                  {showConfidence ? (
+                    <td>
+                      {editing ? (
+                        <span className="block text-right text-[10.5px] text-muted">
+                          re-runs checks
+                        </span>
+                      ) : confidence !== null && tone !== null ? (
+                        <div className="flex items-center justify-end gap-2">
                           <span
                             className={clsx(
-                              "block h-full",
-                              tone === "pass" ? "bg-pass" : "bg-warn",
+                              "h-[3px] w-10 overflow-hidden rounded-full bg-paper-deep",
+                              tone === "warn" && "bg-warn-wash",
                             )}
-                            style={{ width: `${Math.max(4, Math.min(100, mark.confidence))}%` }}
-                          />
-                        </span>
-                        <span
-                          className={clsx(
-                            "mono w-9 text-right text-[10.5px]",
-                            tone === "pass" ? "text-muted" : "text-warn",
-                          )}
-                        >
-                          {Math.round(mark.confidence)}%
-                        </span>
-                      </div>
-                    )}
-                  </td>
+                            aria-hidden="true"
+                          >
+                            <span
+                              className={clsx(
+                                "block h-full",
+                                tone === "pass" ? "bg-pass" : "bg-warn",
+                              )}
+                              style={{ width: `${Math.max(4, Math.min(100, confidence))}%` }}
+                            />
+                          </span>
+                          <span
+                            className={clsx(
+                              "mono w-9 text-right text-[10.5px]",
+                              tone === "pass" ? "text-muted" : "text-warn",
+                            )}
+                          >
+                            {Math.round(confidence)}%
+                          </span>
+                        </div>
+                      ) : (
+                        <span className="block text-right text-[10.5px] text-muted">—</span>
+                      )}
+                    </td>
+                  ) : null}
                   {canCorrect ? (
                     <td className="text-right align-top">
                       {editing ? (

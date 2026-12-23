@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-import base64
 import secrets
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 import yaml
+from cryptography.fernet import Fernet
 from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -19,8 +19,9 @@ RULES_PATH = BACKEND_DIR / "app" / "config" / "rules.yaml"
 
 
 class Settings(BaseSettings):
-    """Environment settings. Every value has a safe local default except keys,
-    which are generated once into backend/data and never committed."""
+    """Environment settings. FERNET_KEY is required in every environment; the
+    development SECRET_KEY is generated once into backend/data and never
+    committed."""
 
     app_env: str = "development"
     secret_key: str | None = None
@@ -101,36 +102,34 @@ def _persisted_secret(filename: str, factory) -> str:
 @lru_cache
 def get_settings() -> Settings:
     settings = Settings()
-    if settings.app_env.lower() == "production":
-        missing = [
-            env_name
-            for env_name, value in (
-                ("SECRET_KEY", settings.secret_key),
-                ("FERNET_KEY", settings.fernet_key),
-            )
-            if not value
-        ]
-        if missing:
-            raise RuntimeError(
-                "Missing required production environment variable(s): "
-                + ", ".join(missing)
-            )
-    elif settings.app_env != "test":
-        if not settings.secret_key:
+    environment = settings.app_env.lower()
+    missing = [
+        env_name
+        for env_name, value in (
+            ("SECRET_KEY", settings.secret_key),
+            ("FERNET_KEY", settings.fernet_key),
+        )
+        if not value
+        and (env_name == "FERNET_KEY" or environment == "production")
+    ]
+    if missing:
+        label = "production " if environment == "production" else ""
+        raise RuntimeError(
+            f"Missing required {label}environment variable(s): " + ", ".join(missing)
+        )
+
+    try:
+        Fernet((settings.fernet_key or "").encode("utf-8"))
+    except Exception as exc:  # noqa: BLE001 - surface a clear configuration error
+        raise RuntimeError("FERNET_KEY is not a valid Fernet key.") from exc
+
+    if not settings.secret_key:
+        if environment == "test":
+            settings.secret_key = "test-secret-key"
+        else:
             settings.secret_key = _persisted_secret(
                 "dev_secret", lambda: secrets.token_urlsafe(48)
             )
-        if not settings.fernet_key:
-            from cryptography.fernet import Fernet
-
-            settings.fernet_key = _persisted_secret(
-                "dev_fernet.key", lambda: Fernet.generate_key().decode()
-            )
-    else:
-        settings.secret_key = settings.secret_key or "test-secret-key"
-        settings.fernet_key = settings.fernet_key or base64.urlsafe_b64encode(
-            b"0" * 32
-        ).decode()
     return settings
 
 

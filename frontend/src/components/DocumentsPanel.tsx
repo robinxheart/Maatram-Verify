@@ -16,7 +16,15 @@ import {
   X,
 } from "lucide-react";
 import { clsx } from "clsx";
-import { api, documentBlob, uploadDocument, ApiError } from "../lib/api";
+import {
+  api,
+  documentBlob,
+  documentDownloadBlob,
+  documentExtracted,
+  documentPreview,
+  uploadDocument,
+  ApiError,
+} from "../lib/api";
 import type { DocumentKind, DocumentRecord } from "../lib/api";
 import { formatBytes } from "../lib/query";
 import { Button } from "./ui";
@@ -26,35 +34,49 @@ import { Button } from "./ui";
    every preview is fetched through the API and shown from an object URL.
 --------------------------------------------------------------------------- */
 
-function useDocumentUrl(documentId: number | null) {
+function useDocumentUrl(
+  documentId: number | null,
+  applicationId: number,
+  isAdmin: boolean,
+) {
+  const queryClient = useQueryClient();
   const [state, setState] = useState<{
     url: string | null;
     loading: boolean;
     failed: boolean;
-  }>({ url: null, loading: Boolean(documentId), failed: false });
+    hidden: boolean;
+  }>({ url: null, loading: Boolean(documentId), failed: false, hidden: false });
 
   useEffect(() => {
     if (!documentId) {
-      setState({ url: null, loading: false, failed: false });
+      setState({ url: null, loading: false, failed: false, hidden: false });
       return;
     }
     let alive = true;
     let created: string | null = null;
-    setState({ url: null, loading: true, failed: false });
-    documentBlob(documentId)
-      .then((blob) => {
+    setState({ url: null, loading: true, failed: false, hidden: false });
+    const pending = isAdmin
+      ? documentBlob(documentId).then((blob) => ({ blob, hidden: false }))
+      : documentPreview(documentId);
+    pending
+      .then(({ blob, hidden }) => {
         if (!alive) return;
         created = URL.createObjectURL(blob);
-        setState({ url: created, loading: false, failed: false });
+        setState({ url: created, loading: false, failed: false, hidden });
+        void queryClient.invalidateQueries({
+          queryKey: ["document-access", applicationId],
+        });
       })
       .catch(() => {
-        if (alive) setState({ url: null, loading: false, failed: true });
+        if (alive) {
+          setState({ url: null, loading: false, failed: true, hidden: false });
+        }
       });
     return () => {
       alive = false;
       if (created) URL.revokeObjectURL(created);
     };
-  }, [documentId]);
+  }, [applicationId, documentId, isAdmin, queryClient]);
 
   return state;
 }
@@ -86,18 +108,183 @@ function classificationNote(document: DocumentRecord): string | null {
   return null;
 }
 
+const EXTRACTED_FIELD_LABELS: Record<string, string> = {
+  name: "Name",
+  register_number: "Register number",
+  exam_year: "Examination year",
+  aadhaar_number: "Aadhaar number",
+  date_of_birth: "Date of birth",
+  dob: "Date of birth",
+  gender: "Gender",
+  father_name: "Father's name",
+  mother_name: "Mother's name",
+  address: "Address",
+  annual_income: "Annual income",
+  income: "Annual income",
+  community: "Community",
+  certificate_number: "Certificate number",
+  issue_date: "Issue date",
+  valid_until: "Valid until",
+  first_graduate: "First graduate",
+};
+
+function extractedFieldLabel(key: string): string {
+  if (EXTRACTED_FIELD_LABELS[key]) return EXTRACTED_FIELD_LABELS[key];
+  const spaced = key.replace(/[_-]+/g, " ").trim();
+  return spaced ? spaced[0].toUpperCase() + spaced.slice(1) : key;
+}
+
+function extractedValueText(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "—";
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (typeof value === "string" || typeof value === "number") return String(value);
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+
+function ExtractedDocumentDetails({
+  documentId,
+  applicationId,
+}: {
+  documentId: number;
+  applicationId: number;
+}) {
+  const queryClient = useQueryClient();
+  const query = useQuery({
+    queryKey: ["document", documentId, "extracted"],
+    queryFn: () => documentExtracted(documentId),
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnMount: "always",
+  });
+
+  useEffect(() => {
+    if (query.data) {
+      void queryClient.invalidateQueries({
+        queryKey: ["document-access", applicationId],
+      });
+    }
+  }, [applicationId, query.data, queryClient]);
+
+  const data = query.data;
+  const marks = data?.marks ?? [];
+  const entries: [string, unknown][] = data
+    ? Object.entries(data.values ?? {}).filter(
+        ([, value]) => value !== null && value !== undefined && value !== "",
+      )
+    : [];
+  if (
+    data?.masked_aadhaar &&
+    !entries.some(([key]) => key.toLowerCase().includes("aadhaar"))
+  ) {
+    entries.unshift(["aadhaar_number", data.masked_aadhaar]);
+  }
+
+  return (
+    <div className="mt-4 rounded-[2px] border border-line bg-surface text-left">
+      <div className="border-b border-line px-4 py-2.5">
+        <h3 className="label">Values read from this document</h3>
+      </div>
+      {query.isLoading ? (
+        <div className="flex items-center gap-2 px-4 py-4 text-[11.5px] text-muted">
+          <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+          Loading extracted values
+        </div>
+      ) : query.isError ? (
+        <p className="px-4 py-3 text-[11.5px] text-fail" role="alert">
+          The values read from this document could not be loaded.
+        </p>
+      ) : !data || (entries.length === 0 && marks.length === 0) ? (
+        <p className="px-4 py-3 text-[11.5px] leading-relaxed text-muted">
+          No values have been read from this document yet. Run the checks, or try again once the
+          document has been processed.
+        </p>
+      ) : (
+        <div>
+          {entries.length > 0 ? (
+            <dl
+              className={clsx(
+                "grid gap-x-4 gap-y-2.5 px-4 py-3 sm:grid-cols-2",
+                marks.length > 0 && "border-b border-line",
+              )}
+            >
+              {entries.map(([key, value]) => (
+                <div key={key} className="min-w-0">
+                  <dt className="text-[10.5px] text-muted">{extractedFieldLabel(key)}</dt>
+                  <dd className="mt-0.5 break-words text-[12px] text-ink-soft">
+                    {extractedValueText(value)}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
+          {marks.length > 0 ? (
+            <div className="overflow-x-auto">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Subject</th>
+                    <th scope="col" className="text-right">
+                      Mark
+                    </th>
+                    <th scope="col" className="text-right">
+                      Out of
+                    </th>
+                    <th scope="col" className="text-right">
+                      Grade
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {marks.map((mark) => (
+                    <tr key={mark.id}>
+                      <td>
+                        <span className="font-medium">{mark.subject || mark.subject_raw}</span>
+                        {mark.corrected ? (
+                          <span className="ml-1.5 text-[10px] text-accent">corrected</span>
+                        ) : null}
+                      </td>
+                      <td className="num">{mark.marks ?? mark.marks_obtained ?? "—"}</td>
+                      <td className="num text-muted">{mark.max_marks ?? "—"}</td>
+                      <td className="num text-muted">{mark.grade ?? "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /* ---------------------------------------------------------------------------
    Viewer
 --------------------------------------------------------------------------- */
 
 function DocumentViewer({
+  applicationId,
   file,
+  isAdmin,
   onClose,
 }: {
+  applicationId: number;
   file: DocumentRecord;
+  isAdmin: boolean;
   onClose: () => void;
 }) {
-  const { url, loading, failed } = useDocumentUrl(file.id);
+  const queryClient = useQueryClient();
+  const { url, loading, failed, hidden } = useDocumentUrl(
+    file.id,
+    applicationId,
+    isAdmin,
+  );
+  const [downloading, setDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -111,6 +298,33 @@ function DocumentViewer({
       window.document.body.style.overflow = previous;
     };
   }, [onClose]);
+
+  async function download() {
+    setDownloading(true);
+    setDownloadError(null);
+    try {
+      const blob = await documentDownloadBlob(file.id);
+      const downloadUrl = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = downloadUrl;
+      link.download = file.original_filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
+      void queryClient.invalidateQueries({
+        queryKey: ["document-access", applicationId],
+      });
+    } catch (caught) {
+      setDownloadError(
+        caught instanceof ApiError
+          ? caught.detail
+          : "The file could not be downloaded.",
+      );
+    } finally {
+      setDownloading(false);
+    }
+  }
 
   return (
     <div
@@ -136,11 +350,20 @@ function DocumentViewer({
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-1">
-            {url ? (
-              <a href={url} download={file.original_filename} className="btn btn-ghost btn-sm">
-                <Download size={14} aria-hidden="true" />
-                Download
-              </a>
+            {isAdmin ? (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                disabled={downloading}
+                onClick={() => void download()}
+              >
+                {downloading ? (
+                  <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <Download size={14} aria-hidden="true" />
+                )}
+                {downloading ? "Downloading" : "Download"}
+              </button>
             ) : null}
             <button
               type="button"
@@ -153,37 +376,73 @@ function DocumentViewer({
           </div>
         </div>
 
+        {downloadError ? (
+          <p
+            role="alert"
+            className="border-b border-fail/30 bg-fail-wash/60 px-5 py-2 text-[11.5px] text-fail"
+          >
+            {downloadError}
+          </p>
+        ) : null}
+
         <div className="min-h-[280px] flex-1 overflow-auto bg-paper-deep/50 p-4 sm:p-6">
           {loading ? (
             <div className="grid min-h-[240px] place-items-center">
               <span className="inline-flex items-center gap-2 text-[13px] text-muted">
                 <Loader2 size={15} className="animate-spin" aria-hidden="true" />
-                Decrypting file
+                {isAdmin ? "Decrypting file" : "Loading preview"}
               </span>
             </div>
           ) : failed || !url ? (
             <div className="grid min-h-[240px] place-items-center text-center">
               <div>
                 <ImageOff size={20} className="mx-auto text-muted" aria-hidden="true" />
-                <p className="mt-2 text-[13px] font-medium">This file could not be opened</p>
+                <p className="mt-2 text-[13px] font-medium">
+                  {isAdmin ? "This file could not be opened" : "This preview could not be prepared"}
+                </p>
                 <p className="mt-1 text-[12px] text-muted">
-                  The stored copy may have been removed. Ask the applicant to upload it again.
+                  {isAdmin
+                    ? "The stored copy may have been removed. Ask the applicant to upload it again."
+                    : "The stored file may still be available. Try again or replace it with a clearer copy."}
                 </p>
               </div>
             </div>
-          ) : isImage(file) ? (
+          ) : isAdmin ? (
+            isImage(file) ? (
+              <img
+                src={url}
+                alt={file.original_filename}
+                className="mx-auto max-h-[68vh] w-auto max-w-full object-contain"
+              />
+            ) : (
+              <iframe
+                src={url}
+                title={file.original_filename}
+                className="h-[68vh] w-full border-0 bg-white"
+              />
+            )
+          ) : (
             <img
               src={url}
-              alt={file.original_filename}
+              alt={
+                hidden
+                  ? "Preview hidden for privacy."
+                  : `Preview of ${file.original_filename}`
+              }
               className="mx-auto max-h-[68vh] w-auto max-w-full object-contain"
             />
-          ) : (
-            <iframe
-              src={url}
-              title={file.original_filename}
-              className="h-[68vh] w-full border-0 bg-white"
-            />
           )}
+          {!isAdmin && !loading && !failed && hidden ? (
+            <p className="mx-auto mt-3 max-w-[56ch] text-center text-[11.5px] leading-relaxed text-muted">
+              The number could not be masked with confidence, so the preview image is hidden.
+            </p>
+          ) : null}
+          {!isAdmin ? (
+            <ExtractedDocumentDetails
+              documentId={file.id}
+              applicationId={applicationId}
+            />
+          ) : null}
         </div>
       </div>
     </div>
@@ -195,15 +454,23 @@ function DocumentViewer({
 --------------------------------------------------------------------------- */
 
 function PhotoFrame({
+  applicationId,
   document,
   empty,
   active,
+  isAdmin,
 }: {
+  applicationId: number;
   document: DocumentRecord | null;
   empty: React.ReactNode;
   active?: boolean;
+  isAdmin: boolean;
 }) {
-  const { url, loading, failed } = useDocumentUrl(document?.id ?? null);
+  const { url, loading, failed } = useDocumentUrl(
+    document?.id ?? null,
+    applicationId,
+    isAdmin,
+  );
 
   return (
     <div
@@ -312,15 +579,17 @@ function RemoveDocument({
 function FileRow({
   document,
   readOnly,
+  showInternal,
   onView,
   onRemove,
 }: {
   document: DocumentRecord;
   readOnly?: boolean;
+  showInternal?: boolean;
   onView: (document: DocumentRecord) => void;
   onRemove: (id: number) => Promise<void>;
 }) {
-  const note = classificationNote(document);
+  const note = showInternal ? classificationNote(document) : null;
   return (
     <li className="rounded-[2px] border border-line bg-raised px-3 py-2.5">
       <div className="flex items-start gap-3">
@@ -360,7 +629,7 @@ function FileRow({
                 <span className="text-ink-soft">{document.masked_aadhaar}</span>
               </>
             ) : null}
-            {document.duplicate_of_id ? (
+            {showInternal && document.duplicate_of_id ? (
               <>
                 <span className="text-line-strong" aria-hidden="true">
                   ·
@@ -504,12 +773,16 @@ const SUPPORTING_SLOTS: {
 export function DocumentsPanel({
   applicationId,
   documents,
-  readOnly,
+  readOnly: readOnlyProp,
+  admin,
 }: {
   applicationId: number;
   documents: DocumentRecord[];
   readOnly?: boolean;
+  admin?: boolean;
 }) {
+  const isAdmin = Boolean(admin ?? readOnlyProp);
+  const readOnly = Boolean(readOnlyProp || isAdmin);
   const queryClient = useQueryClient();
   const config = useQuery({ queryKey: ["config"], queryFn: api.config });
   const maxMb = config.data?.uploads.max_mb ?? 15;
@@ -592,6 +865,7 @@ export function DocumentsPanel({
         await queryClient.invalidateQueries({ queryKey: ["application", String(applicationId)] });
         await queryClient.invalidateQueries({ queryKey: ["application", applicationId] });
         await queryClient.invalidateQueries({ queryKey: ["applications"] });
+        await queryClient.invalidateQueries({ queryKey: ["document-access", applicationId] });
       } catch (caught) {
         updateItem(key, {
           state: "error",
@@ -607,6 +881,7 @@ export function DocumentsPanel({
     await queryClient.invalidateQueries({ queryKey: ["application", String(applicationId)] });
     await queryClient.invalidateQueries({ queryKey: ["application", applicationId] });
     await queryClient.invalidateQueries({ queryKey: ["applications"] });
+    await queryClient.invalidateQueries({ queryKey: ["document-access", applicationId] });
   }
 
   function choose(kind: UploadKind) {
@@ -644,7 +919,7 @@ export function DocumentsPanel({
           <Lock size={13} className="mt-0.5 shrink-0 text-muted" aria-hidden="true" />
           <p className="text-[11.5px] leading-relaxed text-muted">
             Read-only. Documents are uploaded by the applicant. Open any file to inspect the
-            original scan.
+            original scan; views and downloads are logged in the access history.
           </p>
         </div>
       ) : (
@@ -850,6 +1125,7 @@ export function DocumentsPanel({
                         key={document.id}
                         document={document}
                         readOnly={readOnly}
+                        showInternal={isAdmin}
                         onView={setViewing}
                         onRemove={removeDocument}
                       />
@@ -879,7 +1155,7 @@ export function DocumentsPanel({
           {supportingDocuments.map((slot) => {
             const document = slot.documents[0] ?? null;
             const Icon = slot.icon;
-            const note = document ? classificationNote(document) : null;
+            const note = document && isAdmin ? classificationNote(document) : null;
             return (
               <div key={slot.kind} className="min-w-0 border-t border-line pt-3">
                 <div className="flex items-start gap-2.5">
@@ -924,7 +1200,7 @@ export function DocumentsPanel({
                             <span>Number hidden until the checks run</span>
                           </>
                         ) : null}
-                        {document.duplicate_of_id ? (
+                        {isAdmin && document.duplicate_of_id ? (
                           <>
                             <span className="text-line-strong" aria-hidden="true">
                               ·
@@ -985,7 +1261,9 @@ export function DocumentsPanel({
           <div className="min-w-0 border-t border-line pt-3 sm:col-span-2">
             <div className="grid gap-4 sm:grid-cols-[112px_minmax(0,1fr)]">
               <PhotoFrame
+                applicationId={applicationId}
                 document={photo}
+                isAdmin={isAdmin}
                 empty={
                   <span className="grid justify-items-center gap-2 px-3 text-center">
                     <Camera size={17} className="text-muted" aria-hidden="true" />
@@ -1018,7 +1296,7 @@ export function DocumentsPanel({
                       {photo.width && photo.height ? `${photo.width} × ${photo.height} px · ` : ""}
                       {formatBytes(photo.size_bytes)}
                     </p>
-                    {classificationNote(photo) ? (
+                    {isAdmin && classificationNote(photo) ? (
                       <p className="mt-1 text-[10.5px] text-muted">{classificationNote(photo)}</p>
                     ) : null}
                     <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -1064,12 +1342,20 @@ export function DocumentsPanel({
         {!readOnly ? (
           <p className="mt-4 flex items-center gap-1.5 text-[11px] text-muted">
             <Lock size={11} aria-hidden="true" />
-            Files are encrypted before they reach disk.
+            Files are encrypted before they reach disk. Previews are generated by the server; the
+            original file is not available for download.
           </p>
         ) : null}
       </div>
 
-      {viewing ? <DocumentViewer file={viewing} onClose={() => setViewing(null)} /> : null}
+      {viewing ? (
+        <DocumentViewer
+          applicationId={applicationId}
+          file={viewing}
+          isAdmin={isAdmin}
+          onClose={() => setViewing(null)}
+        />
+      ) : null}
     </section>
   );
 }

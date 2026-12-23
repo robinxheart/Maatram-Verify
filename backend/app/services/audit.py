@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.models.base import utcnow
 from app.models.review import AuditLog
+from app.services.redaction import redact_value
 
 
 def write_audit(
@@ -26,6 +27,7 @@ def write_audit(
     if request is not None:
         client_ip = request.client.host if request.client else None
         user_agent = (request.headers.get("user-agent") or "")[:255] or None
+    sanitized_detail = redact_value(detail or {})
     entry = AuditLog(
         action=action,
         entity_type=entity_type,
@@ -33,7 +35,7 @@ def write_audit(
         application_id=application_id,
         actor_id=actor_id,
         actor_email=actor_email,
-        detail=detail or {},
+        detail=sanitized_detail if isinstance(sanitized_detail, dict) else {},
         ip=client_ip,
         user_agent=user_agent,
         created_at=utcnow(),

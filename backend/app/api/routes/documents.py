@@ -8,7 +8,11 @@ from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_application_for_user, get_current_user
+from app.api.deps import (
+    OptionalAuth,
+    get_optional_auth,
+    require_application_access,
+)
 from app.core.config import get_settings, rules
 from app.db.session import get_db
 from app.models.application import Application
@@ -17,16 +21,56 @@ from app.models.enums import DocumentKind, Role
 from app.models.user import User
 from app.ocr.classify import classify_document
 from app.ocr.types import OcrUnavailable
-from app.schemas.application import DocumentOut, UploadResult
+from app.schemas.application import (
+    AdminDocumentOut,
+    AdminUploadResult,
+    StudentDocumentOut,
+    StudentUploadResult,
+)
+from app.services import preview as preview_service
 from app.services import storage
+from app.services.access_log import log_denied_access, log_document_access
 from app.services.audit import write_audit
+from app.services.document_extract import build_extracted_payload
+from app.services.redaction import redact_value
 
 router = APIRouter(prefix="/api", tags=["documents"])
 
 SUPPORTED_KINDS_TEXT = ", ".join(sorted(DocumentKind.supported()))
 
 
-def _document_or_404(db: Session, document_id: int, user: User) -> tuple[Document, Application]:
+def _require_user(
+    db: Session,
+    request: Request,
+    auth: OptionalAuth,
+    document_id: int,
+) -> User:
+    """Require a valid session, committing a denied row before raising 401."""
+
+    if auth.user is not None:
+        return auth.user
+    document = db.get(Document, document_id)
+    log_denied_access(
+        db,
+        request=request,
+        document=document,
+        document_id=document_id,
+    )
+    if auth.error is not None:
+        raise auth.error
+    raise HTTPException(
+        status_code=401,
+        detail="Sign in to continue.",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+def _document_or_404(
+    db: Session,
+    document_id: int,
+    user: User,
+    request: Request | None = None,
+) -> tuple[Document, Application]:
     document = db.get(Document, document_id)
     if document is None:
         raise HTTPException(status_code=404, detail="Document not found.")
@@ -34,13 +78,15 @@ def _document_or_404(db: Session, document_id: int, user: User) -> tuple[Documen
     if application is None:
         raise HTTPException(status_code=404, detail="Document not found.")
     if user.role != Role.admin.value and application.student_id != user.id:
+        if request is not None:
+            log_denied_access(db, request=request, user=user, document=document)
         raise HTTPException(status_code=403, detail="This document belongs to another applicant.")
     return document, application
 
 
 @router.post(
     "/applications/{application_id}/documents",
-    response_model=UploadResult,
+    response_model=None,
     status_code=201,
 )
 async def upload_document(
@@ -49,9 +95,9 @@ async def upload_document(
     kind: str = Form("auto"),
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
-) -> UploadResult:
-    application = get_application_for_user(application_id, db, user)
+    auth: OptionalAuth = Depends(get_optional_auth),
+) -> StudentUploadResult | AdminUploadResult:
+    user, application = require_application_access(application_id, db, request, auth)
     config = rules()
     requested = (kind or "auto").strip().lower()
     cap = min(get_settings().max_upload_mb, config["uploads"]["max_mb"]) * 1024 * 1024
@@ -254,29 +300,122 @@ async def upload_document(
     )
     db.commit()
     db.refresh(document)
-    return UploadResult(document=DocumentOut.model_validate(document), warnings=warnings)
+    if user.role == Role.admin.value:
+        return AdminUploadResult(
+            document=AdminDocumentOut.model_validate(document),
+            warnings=warnings,
+        )
+    return StudentUploadResult(
+        document=StudentDocumentOut.model_validate(document),
+        warnings=warnings,
+    )
 
 
 @router.get("/documents/{document_id}/file")
 def download_document(
     document_id: int,
+    request: Request,
+    download: bool = False,
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    auth: OptionalAuth = Depends(get_optional_auth),
 ) -> Response:
-    document, _application = _document_or_404(db, document_id, user)
+    user = _require_user(db, request, auth, document_id)
+    document, _application = _document_or_404(db, document_id, user, request)
+    if user.role != Role.admin.value:
+        log_denied_access(db, request=request, user=user, document=document)
+        raise HTTPException(status_code=403, detail="Admin access required.")
     try:
         data = storage.read_document_bytes(document)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=410, detail="The stored file is missing.") from exc
+    log_document_access(
+        db,
+        action="download" if download else "view",
+        user=user,
+        document=document,
+        request=request,
+    )
     filename = quote(document.original_filename)
+    disposition = "attachment" if download else "inline"
     return Response(
         content=data,
         media_type=document.mime_type,
         headers={
-            "Content-Disposition": f"inline; filename*=UTF-8''{filename}",
+            "Content-Disposition": f"{disposition}; filename*=UTF-8''{filename}",
             "Cache-Control": "private, no-store",
         },
     )
+
+
+@router.get("/documents/{document_id}/preview")
+def preview_document(
+    document_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    auth: OptionalAuth = Depends(get_optional_auth),
+) -> Response:
+    user = _require_user(db, request, auth, document_id)
+    document, _application = _document_or_404(db, document_id, user, request)
+    try:
+        data = storage.read_document_bytes(document)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=410, detail="The stored file is missing.") from exc
+    expected_last4 = None
+    if (
+        document.kind == DocumentKind.aadhaar.value
+        and document.aadhaar_record is not None
+    ):
+        expected_last4 = document.aadhaar_record.last4
+    try:
+        result = preview_service.render_preview(
+            data,
+            document.mime_type,
+            kind=document.kind,
+            expected_aadhaar_last4=expected_last4,
+        )
+    except preview_service.PreviewUnavailable as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    log_document_access(
+        db,
+        action="preview",
+        user=user,
+        document=document,
+        request=request,
+    )
+    headers = {
+        "Cache-Control": "no-store",
+        "Content-Disposition": "inline",
+    }
+    if result.hidden:
+        headers["X-Preview-Hidden"] = "true"
+    return Response(
+        content=result.content,
+        media_type=result.media_type,
+        headers=headers,
+    )
+
+
+@router.get("/documents/{document_id}/extracted")
+def document_extracted(
+    document_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    auth: OptionalAuth = Depends(get_optional_auth),
+) -> dict:
+    user = _require_user(db, request, auth, document_id)
+    document, _application = _document_or_404(db, document_id, user, request)
+    payload = build_extracted_payload(
+        document,
+        include_internal=user.role == Role.admin.value,
+    )
+    log_document_access(
+        db,
+        action="view",
+        user=user,
+        document=document,
+        request=request,
+    )
+    return payload
 
 
 @router.delete("/documents/{document_id}", status_code=204)
@@ -284,9 +423,10 @@ def delete_document(
     document_id: int,
     request: Request,
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    auth: OptionalAuth = Depends(get_optional_auth),
 ):
-    document, application = _document_or_404(db, document_id, user)
+    user = _require_user(db, request, auth, document_id)
+    document, application = _document_or_404(db, document_id, user, request)
     filename = document.original_filename
     kind = document.kind
     try:
@@ -312,12 +452,14 @@ def delete_document(
 @router.get("/documents/{document_id}/meta")
 def document_meta(
     document_id: int,
+    request: Request,
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    auth: OptionalAuth = Depends(get_optional_auth),
 ) -> dict:
-    document, _application = _document_or_404(db, document_id, user)
+    user = _require_user(db, request, auth, document_id)
+    document, _application = _document_or_404(db, document_id, user, request)
     path: Path = storage.document_path(document)
-    return {
+    payload = {
         "id": document.id,
         "filename": document.original_filename,
         "kind": document.kind,
@@ -333,3 +475,8 @@ def document_meta(
         "stored": path.exists(),
         "duplicate_of_id": document.duplicate_of_id,
     }
+    payload = redact_value(payload)
+    if user.role != Role.admin.value:
+        payload.pop("classification", None)
+        payload.pop("duplicate_of_id", None)
+    return payload

@@ -7,26 +7,41 @@ from fastapi.responses import Response
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.api.deps import get_application_for_user, get_current_user
+from app.api.deps import (
+    OptionalAuth,
+    get_current_user,
+    get_optional_auth,
+    require_application_access,
+)
 from app.db.session import get_db, get_session_factory
+from app.models.access_log import DocumentAccessLog
 from app.models.application import Application, EducationRecord, EnteredMark
 from app.models.enums import ApplicationStatus, DocumentKind, Role, RunStatus
 from app.models.user import User
 from app.models.validation import ValidationRun
 from app.reports.pdf import build_validation_report
 from app.schemas.application import (
+    AdminAccessEventOut,
+    AdminAccessHistory,
+    AdminApplicationDetail,
+    AdminDocumentOut,
+    AdminExtractOut,
+    AdminRunOut,
     ApplicationCreate,
-    ApplicationDetail,
     ApplicationList,
     ApplicationOut,
-    DocumentOut,
-    EducationRecordOut,
     EducationRecordIn,
+    EducationRecordOut,
     EducationSummary,
-    ExtractOut,
     ReviewOut,
-    RunOut,
+    StudentAccessEventOut,
+    StudentAccessHistory,
+    StudentApplicationDetail,
+    StudentDocumentOut,
+    StudentExtractOut,
+    StudentRunOut,
 )
+from app.services.access_log import AccessAction
 from app.services.audit import write_audit
 from app.services.references import new_reference
 from app.services.validation import run_validation
@@ -34,49 +49,83 @@ from app.services.validation import run_validation
 router = APIRouter(prefix="/api/applications", tags=["applications"])
 
 
-def _to_detail(application: Application, include_review: bool = False) -> ApplicationDetail:
-    review = None
-    if include_review and application.review_item is not None:
-        item = application.review_item
-        review = ReviewOut(
-            id=item.id,
-            status=item.status,
-            priority=item.priority,
-            reasons=item.reasons or [],
-            run_id=item.run_id,
-            assigned_to_email=item.assigned_user.email if item.assigned_user else None,
-            decision_comment=item.decision_comment,
-            decided_by_email=item.decided_by_user.email if item.decided_by_user else None,
-            decided_at=item.decided_at,
-            created_at=item.created_at,
-            updated_at=item.updated_at,
-        )
-    return ApplicationDetail(
-        id=application.id,
-        reference=application.reference,
-        applicant_name=application.applicant_name,
-        date_of_birth=application.date_of_birth,
-        father_name=application.father_name,
-        mother_name=application.mother_name,
-        phone=application.phone,
-        address=application.address,
-        is_orphan=application.is_orphan,
-        is_first_graduate=application.is_first_graduate,
-        status=application.status,
-        created_at=application.created_at,
-        submitted_at=application.submitted_at,
-        classes=[EducationSummary.model_validate(record) for record in application.classes],
-        education=[
+def _to_detail(
+    application: Application, *, admin: bool
+) -> StudentApplicationDetail | AdminApplicationDetail:
+    common = {
+        "id": application.id,
+        "reference": application.reference,
+        "applicant_name": application.applicant_name,
+        "date_of_birth": application.date_of_birth,
+        "father_name": application.father_name,
+        "mother_name": application.mother_name,
+        "phone": application.phone,
+        "address": application.address,
+        "is_orphan": application.is_orphan,
+        "is_first_graduate": application.is_first_graduate,
+        "status": application.status,
+        "created_at": application.created_at,
+        "submitted_at": application.submitted_at,
+        "classes": [
+            EducationSummary.model_validate(record) for record in application.classes
+        ],
+        "education": [
             EducationRecordOut.model_validate(record) for record in application.classes
         ],
-        documents=[DocumentOut.model_validate(doc) for doc in application.documents],
-        latest_run=RunOut.model_validate(application.latest_run) if application.latest_run else None,
+    }
+    if admin:
+        review = None
+        if application.review_item is not None:
+            item = application.review_item
+            review = ReviewOut(
+                id=item.id,
+                status=item.status,
+                priority=item.priority,
+                reasons=item.reasons or [],
+                run_id=item.run_id,
+                assigned_to_email=(
+                    item.assigned_user.email if item.assigned_user else None
+                ),
+                decision_comment=item.decision_comment,
+                decided_by_email=(
+                    item.decided_by_user.email if item.decided_by_user else None
+                ),
+                decided_at=item.decided_at,
+                created_at=item.created_at,
+                updated_at=item.updated_at,
+            )
+        return AdminApplicationDetail(
+            **common,
+            documents=[
+                AdminDocumentOut.model_validate(doc) for doc in application.documents
+            ],
+            latest_run=(
+                AdminRunOut.model_validate(application.latest_run)
+                if application.latest_run
+                else None
+            ),
+            extracted_marks=[
+                AdminExtractOut.model_validate(mark)
+                for document in application.documents
+                for mark in document.extracted_marks
+            ],
+            review=review,
+        )
+    return StudentApplicationDetail(
+        **common,
+        documents=[
+            StudentDocumentOut.model_validate(doc) for doc in application.documents
+        ],
+        latest_run=(
+            StudentRunOut.model_validate(application.latest_run)
+            if application.latest_run
+            else None
+        ),
         extracted_marks=[
-            ExtractOut.model_validate(mark)
+            StudentExtractOut.model_validate(mark)
             for document in application.documents
             for mark in document.extracted_marks
         ],
-        review=review,
     )
 
 
@@ -134,13 +183,13 @@ def _record_model(payload: EducationRecordIn, class_level: int) -> EducationReco
     )
 
 
-@router.post("", response_model=ApplicationDetail, status_code=201)
+@router.post("", response_model=None, status_code=201)
 def create_application(
     payload: ApplicationCreate,
     request: Request,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
-) -> ApplicationDetail:
+) -> StudentApplicationDetail | AdminApplicationDetail:
     reference = new_reference()
     for _ in range(5):
         if not db.scalar(select(Application.id).where(Application.reference == reference)):
@@ -187,17 +236,70 @@ def create_application(
     )
     db.commit()
     db.refresh(application)
-    return _to_detail(application)
+    return _to_detail(application, admin=user.role == Role.admin.value)
 
 
-@router.get("/{application_id}", response_model=ApplicationDetail)
+@router.get("/{application_id}", response_model=None)
 def get_application(
     application_id: int,
+    request: Request,
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
-) -> ApplicationDetail:
-    application = get_application_for_user(application_id, db, user)
-    return _to_detail(application, include_review=user.role == Role.admin.value)
+    auth: OptionalAuth = Depends(get_optional_auth),
+) -> StudentApplicationDetail | AdminApplicationDetail:
+    user, application = require_application_access(application_id, db, request, auth)
+    return _to_detail(application, admin=user.role == Role.admin.value)
+
+
+def _student_role_label(row: DocumentAccessLog) -> str:
+    if row.user_role == Role.admin.value:
+        return "Maatram reviewer"
+    return "You"
+
+
+@router.get("/{application_id}/document-access", response_model=None)
+def application_document_access(
+    application_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    auth: OptionalAuth = Depends(get_optional_auth),
+) -> StudentAccessHistory | AdminAccessHistory:
+    user, application = require_application_access(application_id, db, request, auth)
+    statement = select(DocumentAccessLog).where(
+        DocumentAccessLog.application_id == application.id
+    )
+    if user.role != Role.admin.value:
+        # Students only see authorised activity on their own application.
+        statement = statement.where(
+            DocumentAccessLog.action != AccessAction.denied.value,
+            or_(
+                DocumentAccessLog.user_role == Role.admin.value,
+                DocumentAccessLog.user_id == application.student_id,
+            ),
+        )
+    rows = list(
+        db.scalars(
+            statement.order_by(
+                DocumentAccessLog.created_at.desc(),
+                DocumentAccessLog.id.desc(),
+            )
+        )
+    )
+    if user.role == Role.admin.value:
+        return AdminAccessHistory(
+            items=[AdminAccessEventOut.model_validate(row) for row in rows],
+            total=len(rows),
+        )
+    return StudentAccessHistory(
+        items=[
+            StudentAccessEventOut(
+                action=row.action,
+                created_at=row.created_at,
+                role_label=_student_role_label(row),
+            )
+            for row in rows
+        ],
+        total=len(rows),
+    )
 
 
 @router.get("/{application_id}/report.pdf")
@@ -205,9 +307,9 @@ def download_report(
     application_id: int,
     request: Request,
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    auth: OptionalAuth = Depends(get_optional_auth),
 ) -> Response:
-    application = get_application_for_user(application_id, db, user)
+    user, application = require_application_access(application_id, db, request, auth)
     run = application.latest_run
     if run is None or run.status != RunStatus.completed.value:
         raise HTTPException(
@@ -242,16 +344,16 @@ def download_report(
     )
 
 
-@router.post("/{application_id}/validate", response_model=RunOut, status_code=202)
+@router.post("/{application_id}/validate", response_model=None, status_code=202)
 def validate_application(
     application_id: int,
     request: Request,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    auth: OptionalAuth = Depends(get_optional_auth),
     session_factory=Depends(get_session_factory),
-) -> RunOut:
-    application = get_application_for_user(application_id, db, user)
+) -> StudentRunOut | AdminRunOut:
+    user, application = require_application_access(application_id, db, request, auth)
 
     if application.status in (
         ApplicationStatus.approved.value,
@@ -302,7 +404,9 @@ def validate_application(
     db.refresh(run)
 
     background_tasks.add_task(run_validation, run.id, session_factory)
-    return RunOut.model_validate(run)
+    if user.role == Role.admin.value:
+        return AdminRunOut.model_validate(run)
+    return StudentRunOut.model_validate(run)
 
 
 @router.delete("/{application_id}", status_code=204)
@@ -310,9 +414,9 @@ def delete_application(
     application_id: int,
     request: Request,
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    auth: OptionalAuth = Depends(get_optional_auth),
 ):
-    application = get_application_for_user(application_id, db, user)
+    user, application = require_application_access(application_id, db, request, auth)
     if application.status not in (ApplicationStatus.draft.value, ApplicationStatus.submitted.value):
         raise HTTPException(status_code=409, detail="A reviewed application cannot be deleted.")
     reference = application.reference

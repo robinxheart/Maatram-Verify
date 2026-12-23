@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import {
   ClipboardCheck,
+  Eye,
   FileText,
   Gauge,
   LayoutDashboard,
@@ -36,6 +37,7 @@ const adminNav: NavItem[] = [
   { to: "/admin/reviews", label: "Review queue", icon: ClipboardCheck, end: true },
   { to: "/admin/accuracy", label: "Accuracy", icon: Gauge, end: true },
   { to: "/admin/audit", label: "Audit log", icon: ScrollText, end: true },
+  { to: "/admin/document-access", label: "Document access", icon: Eye, end: true },
 ];
 
 function initials(name: string): string {

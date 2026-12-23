@@ -138,7 +138,7 @@ def test_approve_review_records_decision_and_audit(
     assert admin_view["review"]["status"] == "approved"
     assert admin_view["review"]["decided_by_email"] == admin["email"]
     student_view = client.get(f"/api/applications/{created['id']}", headers=student_headers).json()
-    assert student_view["review"] is None
+    assert "review" not in student_view
 
     audit_page = client.get(
         f"/api/admin/audit?application_id={created['id']}", headers=admin_headers

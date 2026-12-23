@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useParams } from "react-router-dom";
 import { ArrowLeft, Download, FileText, ShieldCheck } from "lucide-react";
+import { AccessHistoryPanel } from "../../components/AccessHistoryPanel";
 import { AppShell } from "../../components/AppShell";
 import { DocumentsPanel } from "../../components/DocumentsPanel";
 import { ReviewPanel } from "../../components/ReviewPanel";
@@ -234,11 +235,18 @@ export function ApplicationDetailPage({ adminView }: { adminView?: boolean }) {
             <ValidationPanel application={data} readOnly={isAdmin} canCorrect={isAdmin} />
           ) : null}
 
-          <DocumentsPanel applicationId={data.id} documents={data.documents} readOnly={isAdmin} />
+          <DocumentsPanel
+            applicationId={data.id}
+            documents={data.documents}
+            readOnly={isAdmin}
+            admin={isAdmin}
+          />
 
           {!data.latest_run ? (
             <ValidationPanel application={data} readOnly={isAdmin} canCorrect={isAdmin} />
           ) : null}
+
+          <AccessHistoryPanel applicationId={data.id} admin={isAdmin} />
         </div>
 
         <aside className="grid content-start gap-6">

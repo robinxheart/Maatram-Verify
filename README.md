@@ -288,7 +288,7 @@ All business rules are in one configuration file, so they can be adjusted withou
 - Income limit and certificate validity window
 - Confidence threshold below which a field goes to manual review
 
-Environment variables (see `.env.example`): `SECRET_KEY`, `FERNET_KEY`, `DATABASE_URL`, `STORAGE_DIR`, `CORS_ORIGINS`, `TESSERACT_CMD`, plus `APP_ENV` and `SEED_ON_START`. In production, `SECRET_KEY` and `FERNET_KEY` are required.
+Environment variables (see `.env.example`): `SECRET_KEY`, `FERNET_KEY`, `DATABASE_URL`, `STORAGE_DIR`, `CORS_ORIGINS`, `TESSERACT_CMD`, plus `APP_ENV` and `SEED_ON_START`. `FERNET_KEY` is required in every environment and has no generated fallback; in production, `SECRET_KEY` is also required.
 
 ## Deployment
 

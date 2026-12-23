@@ -7,6 +7,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.services.redaction import redact_value, sanitize_student_value
+from app.services.status import canonical_status
 
 
 class _OutputModel(BaseModel):
@@ -295,6 +296,47 @@ class ApplicationOut(_OutputModel):
     submitted_at: datetime | None
     classes: list[EducationSummary] = Field(default_factory=list)
 
+    @field_validator("status", mode="before")
+    @classmethod
+    def _canonical_status(cls, value: Any) -> str:
+        return canonical_status(value)
+
+
+class StatusHistoryOut(_OutputModel):
+    """Student status history row: status, time and a public-safe reason only."""
+
+    status: str
+    public_reason: str = ""
+    created_at: datetime
+
+    @field_validator("status", mode="before")
+    @classmethod
+    def _canonical_status(cls, value: Any) -> str:
+        return canonical_status(value)
+
+
+class AdminStatusHistoryOut(_OutputModel):
+    """Admin status history row keeps the internal reason and actor details."""
+
+    status: str
+    from_status: str | None = None
+    changed_by: str = "system"
+    role_label: str = "system"
+    reason: str = ""
+    created_at: datetime
+
+    @field_validator("status", mode="before")
+    @classmethod
+    def _canonical_status(cls, value: Any) -> str:
+        return canonical_status(value)
+
+    @field_validator("from_status", mode="before")
+    @classmethod
+    def _canonical_from_status(cls, value: Any) -> str | None:
+        if value in (None, ""):
+            return None
+        return canonical_status(value)
+
 
 class ReviewOut(_OutputModel):
     model_config = ConfigDict(from_attributes=True)
@@ -319,6 +361,7 @@ class StudentApplicationDetail(ApplicationOut):
     documents: list[StudentDocumentOut] = Field(default_factory=list)
     latest_run: StudentRunOut | None = None
     extracted_marks: list[StudentExtractOut] = Field(default_factory=list)
+    status_history: list[StatusHistoryOut] = Field(default_factory=list)
 
 
 class AdminApplicationDetail(ApplicationOut):
@@ -329,6 +372,7 @@ class AdminApplicationDetail(ApplicationOut):
     latest_run: AdminRunOut | None = None
     extracted_marks: list[AdminExtractOut] = Field(default_factory=list)
     review: ReviewOut | None = None
+    status_history: list[AdminStatusHistoryOut] = Field(default_factory=list)
 
 
 # Backwards-compatible aliases for internal/admin imports.

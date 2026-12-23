@@ -5,8 +5,10 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 
 from app.models.application import Application
+from app.models.enums import CanonicalStatus
 from app.models.review import AuditLog, ReviewItem
 from app.models.validation import ValidationRun
+from app.services.status import change_status
 from tests.payloads import application_payload
 
 PAYLOAD = application_payload()
@@ -40,6 +42,20 @@ def _review(
     )
     db.add(run)
     db.flush()
+    application = db.get(Application, application_id)
+    if application is not None:
+        change_status(
+            application,
+            CanonicalStatus.processing,
+            None,
+            "Verification checks are running.",
+        )
+        change_status(
+            application,
+            CanonicalStatus.pending_admin_review,
+            None,
+            "Checks need a review by a Maatram reviewer.",
+        )
     item = ReviewItem(
         application_id=application_id,
         run_id=run.id,
@@ -90,7 +106,7 @@ def test_queue_lists_active_items_with_counts(client, student_headers, admin_hea
     assert item["reasons"] == ["Mathematics 92 vs 90."]
     assert item["overall"] == "fail"
     assert item["matched"] == 1 and item["mismatched"] == 1
-    assert item["application_status"] == "submitted"
+    assert item["application_status"] == "PENDING ADMIN REVIEW"
 
     approved = client.get(
         "/api/admin/reviews?status=approved", headers=admin_headers
@@ -114,7 +130,7 @@ def test_approve_review_records_decision_and_audit(
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["status"] == "approved"
-    assert body["application_status"] == "approved"
+    assert body["application_status"] == "APPROVED"
     assert body["decided_by_email"] == admin["email"]
 
     db.expire_all()
@@ -124,7 +140,7 @@ def test_approve_review_records_decision_and_audit(
     assert stored.assigned_to == admin["id"]
     assert stored.decided_at is not None
     assert stored.decision_comment == "Original sheet checked; the entered mark is correct."
-    assert db.get(Application, created["id"]).status == "approved"
+    assert db.get(Application, created["id"]).status == "APPROVED"
 
     audit = db.scalars(
         select(AuditLog).where(AuditLog.action == "review.approved")
@@ -137,8 +153,23 @@ def test_approve_review_records_decision_and_audit(
     admin_view = client.get(f"/api/applications/{created['id']}", headers=admin_headers).json()
     assert admin_view["review"]["status"] == "approved"
     assert admin_view["review"]["decided_by_email"] == admin["email"]
+    admin_history = admin_view["status_history"][-1]
+    assert admin_history["status"] == "APPROVED"
+    assert admin_history["from_status"] == "PENDING ADMIN REVIEW"
+    assert admin_history["changed_by"] == str(admin["id"])
+    assert admin_history["role_label"] == "admin"
+    assert admin_history["reason"] == "Application approved after review."
     student_view = client.get(f"/api/applications/{created['id']}", headers=student_headers).json()
     assert "review" not in student_view
+    assert student_view["status_history"][-1]["status"] == "APPROVED"
+    assert student_view["status_history"][-1]["public_reason"] == "Your application was approved"
+    assert "Application approved after review." not in str(student_view["status_history"])
+    assert "Original sheet checked" not in str(student_view["status_history"])
+    assert set(student_view["status_history"][-1]) == {
+        "status",
+        "public_reason",
+        "created_at",
+    }
 
     audit_page = client.get(
         f"/api/admin/audit?application_id={created['id']}", headers=admin_headers
@@ -160,7 +191,7 @@ def test_reject_review_sets_application_rejected(client, student_headers, admin_
 
     db.expire_all()
     assert db.get(ReviewItem, item.id).status == "rejected"
-    assert db.get(Application, created["id"]).status == "rejected"
+    assert db.get(Application, created["id"]).status == "REJECTED"
     actions = [
         row.action
         for row in db.scalars(select(AuditLog).order_by(AuditLog.id)).all()

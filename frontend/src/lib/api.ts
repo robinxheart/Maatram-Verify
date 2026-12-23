@@ -132,13 +132,30 @@ export interface Run {
 }
 
 export type ApplicationStatus =
-  | "draft"
-  | "submitted"
-  | "processing"
-  | "needs_review"
-  | "verified"
-  | "approved"
-  | "rejected";
+  | "SUBMITTED"
+  | "PROCESSING"
+  | "VERIFIED"
+  | "APPROVED"
+  | "REJECTED"
+  | "CORRECTION REQUIRED"
+  | "REVERIFICATION PENDING"
+  | "PENDING ADMIN REVIEW"
+  | "APPEAL PENDING";
+
+export interface StatusHistoryEntry {
+  status: ApplicationStatus;
+  created_at: string;
+  /** Student timeline: student-safe reason with the generic fallback applied. */
+  public_reason?: string;
+  /** Admin timeline only: internal reason. */
+  reason?: string;
+  /** Admin view only: previous canonical status (null on first record). */
+  from_status?: ApplicationStatus | null;
+  /** Admin view only: acting user id or "system". */
+  changed_by?: string;
+  /** Admin view only: actor role such as "student", "admin" or "system". */
+  role_label?: string;
+}
 
 export interface Application {
   id: number;
@@ -239,6 +256,7 @@ export interface ApplicationDetail extends Application {
   latest_run: Run | null;
   extracted_marks: ExtractMark[];
   review?: ApplicationReview | null;
+  status_history: StatusHistoryEntry[];
 }
 
 export interface StudentAccessEvent {

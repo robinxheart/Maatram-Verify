@@ -6,7 +6,7 @@ from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Integer, Stri
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, TimestampMixin
-from app.models.enums import ApplicationStatus
+from app.models.enums import ApplicationStatus, CanonicalStatus
 
 
 class Application(Base, TimestampMixin):
@@ -24,12 +24,17 @@ class Application(Base, TimestampMixin):
     is_orphan: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     is_first_graduate: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     status: Mapped[str] = mapped_column(
-        String(24), default=ApplicationStatus.submitted.value, nullable=False, index=True
+        String(24), default=CanonicalStatus.submitted.value, nullable=False, index=True
     )
     submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     student: Mapped["User"] = relationship(back_populates="applications")  # noqa: F821
+    status_history: Mapped[list["ApplicationStatusHistory"]] = relationship(  # noqa: F821
+        back_populates="application",
+        cascade="all, delete-orphan",
+        order_by="ApplicationStatusHistory.id",
+    )
     education_records: Mapped[list["EducationRecord"]] = relationship(
         back_populates="application",
         cascade="all, delete-orphan",

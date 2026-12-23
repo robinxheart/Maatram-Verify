@@ -5,9 +5,9 @@ import { Plus, Search } from "lucide-react";
 import { ApplicationsTable } from "./ApplicationsTable";
 import { Button, Skeleton } from "./ui";
 import { api } from "../lib/api";
-import { STATUS_LABELS } from "../lib/query";
+import { APPLICATION_STATUSES, statusLabel } from "../lib/query";
 
-const STATUSES = ["submitted", "processing", "needs_review", "verified", "approved", "rejected"];
+const STATUSES = APPLICATION_STATUSES;
 
 export function ApplicationsBrowser({ admin }: { admin?: boolean }) {
   const [query, setQuery] = useState("");
@@ -61,7 +61,7 @@ export function ApplicationsBrowser({ admin }: { admin?: boolean }) {
             <option value="">All statuses</option>
             {STATUSES.map((value) => (
               <option key={value} value={value}>
-                {STATUS_LABELS[value]}
+                {statusLabel(value)}
               </option>
             ))}
           </select>

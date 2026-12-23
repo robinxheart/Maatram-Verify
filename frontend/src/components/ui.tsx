@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { clsx } from "clsx";
 import { Loader2 } from "lucide-react";
-import { statusLabel } from "../lib/query";
+import { statusClass, statusLabel } from "../lib/query";
 
 /* Brand ------------------------------------------------------------------ */
 
@@ -110,7 +110,7 @@ export function Field({
 
 export function StatusBadge({ value, className }: { value: string; className?: string }) {
   return (
-    <span className={clsx("status", `status-${value}`, className)}>
+    <span className={clsx("status", statusClass(value), className)}>
       <span className="status-mark" aria-hidden="true" />
       {statusLabel(value)}
     </span>

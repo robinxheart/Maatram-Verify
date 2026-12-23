@@ -16,8 +16,8 @@ export function OverviewPage() {
 
   const items = applications.data?.items ?? [];
   const total = applications.data?.total ?? 0;
-  const needsReview = items.filter((item) => item.status === "needs_review").length;
-  const verified = items.filter((item) => ["verified", "approved"].includes(item.status)).length;
+  const needsReview = items.filter((item) => item.status === "PENDING ADMIN REVIEW").length;
+  const verified = items.filter((item) => ["VERIFIED", "APPROVED"].includes(item.status)).length;
   const latest = items.slice(0, 4);
 
   return (

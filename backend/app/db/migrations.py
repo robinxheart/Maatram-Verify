@@ -30,6 +30,9 @@ class Migration:
     version: str
     name: str
     statements: tuple[str, ...]
+    # Statements that only run when the named table already exists (for
+    # backfills on legacy or partially initialised databases).
+    guarded_statements: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass
@@ -64,6 +67,64 @@ MIGRATIONS: tuple[Migration, ...] = (
             "CREATE INDEX IF NOT EXISTS ix_document_access_log_application_id ON document_access_log (application_id)",
             "CREATE INDEX IF NOT EXISTS ix_document_access_log_action ON document_access_log (action)",
             "CREATE INDEX IF NOT EXISTS ix_document_access_log_created_at ON document_access_log (created_at)",
+        ),
+    ),
+    Migration(
+        version="0002_application_status_history",
+        name="create application_status_history table and backfill current statuses",
+        statements=(
+            """
+            CREATE TABLE IF NOT EXISTS application_status_history (
+                id INTEGER NOT NULL PRIMARY KEY,
+                application_id INTEGER NOT NULL,
+                from_status VARCHAR(32),
+                to_status VARCHAR(32) NOT NULL,
+                changed_by VARCHAR(64) NOT NULL DEFAULT 'system',
+                role_label VARCHAR(20) NOT NULL DEFAULT 'system',
+                reason TEXT NOT NULL DEFAULT '',
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(application_id) REFERENCES applications (id) ON DELETE CASCADE
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS ix_application_status_history_application_id ON application_status_history (application_id)",
+            "CREATE INDEX IF NOT EXISTS ix_application_status_history_created_at ON application_status_history (created_at)",
+        ),
+        guarded_statements=(
+            (
+                "applications",
+                """
+                INSERT INTO application_status_history (
+                    application_id,
+                    from_status,
+                    to_status,
+                    changed_by,
+                    role_label,
+                    reason,
+                    created_at
+                )
+                SELECT
+                    a.id,
+                    NULL,
+                    a.status,
+                    'system',
+                    'system',
+                    'Application status recorded when status history was added.',
+                    CURRENT_TIMESTAMP
+                FROM applications AS a
+                WHERE NOT EXISTS (
+                    SELECT 1
+                    FROM application_status_history AS h
+                    WHERE h.application_id = a.id
+                )
+                """,
+            ),
+        ),
+    ),
+    Migration(
+        version="0003_application_status_history_public_reason",
+        name="add public_reason to application_status_history",
+        statements=(
+            "ALTER TABLE application_status_history ADD COLUMN public_reason TEXT",
         ),
     ),
 )
@@ -144,6 +205,9 @@ def run_migrations(
         for migration in pending:
             for statement in migration.statements:
                 connection.execute(text(statement))
+            for required_table, statement in migration.guarded_statements:
+                if required_table in existing_tables:
+                    connection.execute(text(statement))
             connection.execute(
                 text(
                     "INSERT INTO schema_migrations (version, name, applied_at) "

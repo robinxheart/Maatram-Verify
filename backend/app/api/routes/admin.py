@@ -13,7 +13,7 @@ from app.models.access_log import DocumentAccessLog
 from app.models.accuracy import AccuracyRun
 from app.models.application import Application
 from app.models.document import Document, ExtractedMark
-from app.models.enums import ApplicationStatus, ReviewStatus, Role, RunStatus
+from app.models.enums import CanonicalStatus, ReviewStatus, Role, RunStatus
 from app.models.review import AuditLog, ReviewItem
 from app.models.user import User
 from app.models.validation import Finding, ValidationRun
@@ -33,6 +33,7 @@ from app.services.access_log import (
 from app.services.audit import write_audit
 from app.services.evaluation import latest_run_summary, run_evaluation
 from app.services.redaction import redact_value
+from app.services.status import canonical_status, change_status
 from app.services.validation import run_validation
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -43,7 +44,10 @@ def overview(db: Session = Depends(get_db), _: User = Depends(require_admin)) ->
     status_rows = db.execute(
         select(Application.status, func.count()).group_by(Application.status)
     ).all()
-    by_status = {status: count for status, count in status_rows}
+    by_status: dict[str, int] = {}
+    for stored_status, count in status_rows:
+        key = canonical_status(stored_status)
+        by_status[key] = by_status.get(key, 0) + count
     total = sum(by_status.values())
     students = db.scalar(select(func.count()).select_from(User).where(User.role == Role.student.value)) or 0
     open_reviews = (
@@ -120,8 +124,8 @@ def overview(db: Session = Depends(get_db), _: User = Depends(require_admin)) ->
         "mismatch_findings": mismatches,
         "photo_failures": photo_fails,
         "recent": [ApplicationOut.model_validate(row).model_dump(mode="json") for row in recent],
-        "verified": by_status.get(ApplicationStatus.verified.value, 0)
-        + by_status.get(ApplicationStatus.approved.value, 0),
+        "verified": by_status.get(CanonicalStatus.verified.value, 0)
+        + by_status.get(CanonicalStatus.approved.value, 0),
         "processing": processing,
         "activity": activity,
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -201,7 +205,7 @@ def review_queue(
                 "reference": application.reference,
                 "applicant_name": application.applicant_name,
                 "class_12_year": application.class_12.exam_year if application.class_12 else None,
-                "application_status": application.status,
+                "application_status": canonical_status(application.status),
                 "status": item.status,
                 "priority": item.priority,
                 "reasons": item.reasons or [],
@@ -259,11 +263,20 @@ def _decide_review(
     item.decided_at = now
     if item.assigned_to is None:
         item.assigned_to = admin.id
-    application.status = (
-        ApplicationStatus.approved.value
-        if decision == ReviewStatus.approved.value
-        else ApplicationStatus.rejected.value
-    )
+    if decision == ReviewStatus.approved.value:
+        change_status(
+            application,
+            CanonicalStatus.approved,
+            admin,
+            "Application approved after review.",
+        )
+    else:
+        change_status(
+            application,
+            CanonicalStatus.rejected,
+            admin,
+            "Application rejected after review.",
+        )
     write_audit(
         db,
         action=f"review.{decision}",
@@ -284,7 +297,7 @@ def _decide_review(
         "id": item.id,
         "status": item.status,
         "application_id": application.id,
-        "application_status": application.status,
+        "application_status": canonical_status(application.status),
         "decided_at": now.isoformat(),
         "decided_by_email": admin.email,
     }
@@ -346,9 +359,11 @@ def correct_extracted_mark(
     application = db.get(Application, document.application_id)
     if application is None:
         raise HTTPException(status_code=404, detail="Application not found.")
-    if application.status in (
-        ApplicationStatus.approved.value,
-        ApplicationStatus.rejected.value,
+    current_status = canonical_status(application.status)
+    if current_status in (
+        CanonicalStatus.approved.value,
+        CanonicalStatus.rejected.value,
+        CanonicalStatus.appeal_pending.value,
     ):
         raise HTTPException(
             status_code=409,
@@ -387,7 +402,19 @@ def correct_extracted_mark(
     }
 
     run = ValidationRun(application_id=application.id, status=RunStatus.pending.value)
-    application.status = ApplicationStatus.processing.value
+    if current_status == CanonicalStatus.correction_required.value:
+        change_status(
+            application,
+            CanonicalStatus.reverification_pending,
+            admin,
+            "Re-verification started after a reviewer correction.",
+        )
+    change_status(
+        application,
+        CanonicalStatus.processing,
+        admin,
+        "A reviewer corrected a mark; checks are running again.",
+    )
     db.add(run)
     db.flush()
     log_document_access(

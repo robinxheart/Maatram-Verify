@@ -6,6 +6,7 @@ import { AccessHistoryPanel } from "../../components/AccessHistoryPanel";
 import { AppShell } from "../../components/AppShell";
 import { DocumentsPanel } from "../../components/DocumentsPanel";
 import { ReviewPanel } from "../../components/ReviewPanel";
+import { StatusTimeline } from "../../components/StatusTimeline";
 import { ValidationPanel } from "../../components/ValidationPanel";
 import { Alert, Button, EmptyState, PageHeader, SectionCard, Skeleton, StatusBadge } from "../../components/ui";
 import { api, ApiError, reportBlob } from "../../lib/api";
@@ -245,6 +246,8 @@ export function ApplicationDetailPage({ adminView }: { adminView?: boolean }) {
           {!data.latest_run ? (
             <ValidationPanel application={data} readOnly={isAdmin} canCorrect={isAdmin} />
           ) : null}
+
+          <StatusTimeline items={data.status_history ?? []} admin={isAdmin} />
 
           <AccessHistoryPanel applicationId={data.id} admin={isAdmin} />
         </div>

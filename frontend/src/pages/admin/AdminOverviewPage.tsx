@@ -22,9 +22,9 @@ import {
 } from "../../components/ui";
 import type { AdminActivity } from "../../lib/api";
 import { api } from "../../lib/api";
-import { formatDate, statusLabel } from "../../lib/query";
+import { APPLICATION_STATUSES, formatDate, statusLabel } from "../../lib/query";
 
-const ORDER = ["submitted", "processing", "needs_review", "verified", "approved", "rejected"];
+const ORDER = APPLICATION_STATUSES;
 
 function clock(value: number): string {
   if (!value) return "—";
@@ -170,7 +170,7 @@ export function AdminOverviewPage() {
         </div>
         <div className="stat">
           <p className="label">Needs review</p>
-          <p className="stat-value mt-2 text-accent-deep">{overview.isLoading ? "—" : data?.by_status?.needs_review ?? 0}</p>
+          <p className="stat-value mt-2 text-accent-deep">{overview.isLoading ? "—" : data?.by_status?.["PENDING ADMIN REVIEW"] ?? 0}</p>
           <p className="mt-2 text-[12px] text-muted">
             {data?.open_reviews ?? 0} item{(data?.open_reviews ?? 0) === 1 ? "" : "s"} open in the queue
           </p>

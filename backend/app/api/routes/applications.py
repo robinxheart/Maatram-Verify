@@ -16,7 +16,7 @@ from app.api.deps import (
 from app.db.session import get_db, get_session_factory
 from app.models.access_log import DocumentAccessLog
 from app.models.application import Application, EducationRecord, EnteredMark
-from app.models.enums import ApplicationStatus, DocumentKind, Role, RunStatus
+from app.models.enums import CanonicalStatus, DocumentKind, Role, RunStatus
 from app.models.user import User
 from app.models.validation import ValidationRun
 from app.reports.pdf import build_validation_report
@@ -27,6 +27,7 @@ from app.schemas.application import (
     AdminDocumentOut,
     AdminExtractOut,
     AdminRunOut,
+    AdminStatusHistoryOut,
     ApplicationCreate,
     ApplicationList,
     ApplicationOut,
@@ -34,6 +35,7 @@ from app.schemas.application import (
     EducationRecordOut,
     EducationSummary,
     ReviewOut,
+    StatusHistoryOut,
     StudentAccessEventOut,
     StudentAccessHistory,
     StudentApplicationDetail,
@@ -44,6 +46,12 @@ from app.schemas.application import (
 from app.services.access_log import AccessAction
 from app.services.audit import write_audit
 from app.services.references import new_reference
+from app.services.status import (
+    canonical_status,
+    change_status,
+    public_status_reason,
+    status_filter_values,
+)
 from app.services.validation import run_validation
 
 router = APIRouter(prefix="/api/applications", tags=["applications"])
@@ -63,7 +71,7 @@ def _to_detail(
         "address": application.address,
         "is_orphan": application.is_orphan,
         "is_first_graduate": application.is_first_graduate,
-        "status": application.status,
+        "status": canonical_status(application.status),
         "created_at": application.created_at,
         "submitted_at": application.submitted_at,
         "classes": [
@@ -94,6 +102,9 @@ def _to_detail(
                 created_at=item.created_at,
                 updated_at=item.updated_at,
             )
+        history = sorted(
+            application.status_history, key=lambda row: (row.created_at, row.id or 0)
+        )
         return AdminApplicationDetail(
             **common,
             documents=[
@@ -110,7 +121,21 @@ def _to_detail(
                 for mark in document.extracted_marks
             ],
             review=review,
+            status_history=[
+                AdminStatusHistoryOut(
+                    status=row.to_status,
+                    from_status=row.from_status,
+                    changed_by=row.changed_by,
+                    role_label=row.role_label,
+                    reason=row.reason or "",
+                    created_at=row.created_at,
+                )
+                for row in history
+            ],
         )
+    history = sorted(
+        application.status_history, key=lambda row: (row.created_at, row.id or 0)
+    )
     return StudentApplicationDetail(
         **common,
         documents=[
@@ -125,6 +150,16 @@ def _to_detail(
             StudentExtractOut.model_validate(mark)
             for document in application.documents
             for mark in document.extracted_marks
+        ],
+        status_history=[
+            StatusHistoryOut(
+                status=row.to_status,
+                public_reason=public_status_reason(
+                    row.to_status, row.public_reason
+                ),
+                created_at=row.created_at,
+            )
+            for row in history
         ],
     )
 
@@ -146,7 +181,9 @@ def list_applications(
     if user.role != Role.admin.value:
         statement = statement.where(Application.student_id == user.id)
     if status_filter:
-        statement = statement.where(Application.status == status_filter)
+        statement = statement.where(
+            Application.status.in_(status_filter_values(status_filter))
+        )
     if q:
         like = f"%{q.strip()}%"
         statement = statement.where(
@@ -209,7 +246,6 @@ def create_application(
         address=payload.address,
         is_orphan=payload.is_orphan,
         is_first_graduate=payload.is_first_graduate,
-        status=ApplicationStatus.submitted.value,
         submitted_at=datetime.now(timezone.utc),
     )
     application.education_records = [
@@ -217,6 +253,12 @@ def create_application(
         *([_record_model(payload.class_11, 11)] if payload.class_11 is not None else []),
         _record_model(payload.class_12, 12),
     ]
+    change_status(
+        application,
+        CanonicalStatus.submitted,
+        user,
+        "Application submitted.",
+    )
     db.add(application)
     db.flush()
     write_audit(
@@ -355,9 +397,11 @@ def validate_application(
 ) -> StudentRunOut | AdminRunOut:
     user, application = require_application_access(application_id, db, request, auth)
 
-    if application.status in (
-        ApplicationStatus.approved.value,
-        ApplicationStatus.rejected.value,
+    current_status = canonical_status(application.status)
+    if current_status in (
+        CanonicalStatus.approved.value,
+        CanonicalStatus.rejected.value,
+        CanonicalStatus.appeal_pending.value,
     ):
         raise HTTPException(
             status_code=409,
@@ -386,7 +430,19 @@ def validate_application(
         raise HTTPException(status_code=409, detail="Checks are already running on this application.")
 
     run = ValidationRun(application_id=application.id, status=RunStatus.pending.value)
-    application.status = ApplicationStatus.processing.value
+    if current_status == CanonicalStatus.correction_required.value:
+        change_status(
+            application,
+            CanonicalStatus.reverification_pending,
+            user,
+            "Corrections submitted for re-verification.",
+        )
+    change_status(
+        application,
+        CanonicalStatus.processing,
+        user,
+        "Verification checks started.",
+    )
     db.add(run)
     db.flush()
     write_audit(
@@ -417,7 +473,7 @@ def delete_application(
     auth: OptionalAuth = Depends(get_optional_auth),
 ):
     user, application = require_application_access(application_id, db, request, auth)
-    if application.status not in (ApplicationStatus.draft.value, ApplicationStatus.submitted.value):
+    if canonical_status(application.status) != CanonicalStatus.submitted.value:
         raise HTTPException(status_code=409, detail="A reviewed application cannot be deleted.")
     reference = application.reference
     db.delete(application)

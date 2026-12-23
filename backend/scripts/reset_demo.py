@@ -29,8 +29,9 @@ from sqlalchemy import delete, func, select  # noqa: E402
 from app.db.session import SessionLocal  # noqa: E402
 from app.models.access_log import DocumentAccessLog  # noqa: E402
 from app.models.application import Application  # noqa: E402
-from app.models.enums import ApplicationStatus, ReviewStatus  # noqa: E402
+from app.models.enums import CanonicalStatus, ReviewStatus  # noqa: E402
 from app.models.review import AuditLog, ReviewItem  # noqa: E402
+from app.services.status import change_status  # noqa: E402
 
 
 def main() -> int:
@@ -55,7 +56,13 @@ def main() -> int:
             db.delete(mark)
             extracted_rows += 1
 
-    clean.status = ApplicationStatus.submitted.value
+    change_status(
+        clean,
+        CanonicalStatus.submitted,
+        "system",
+        "Demo reset returned the application to submitted.",
+        force=True,
+    )
 
     reopened = 0
     decisions = 0
@@ -71,7 +78,13 @@ def main() -> int:
         item.decided_by = None
         item.decided_at = None
         item.assigned_to = None
-        application.status = ApplicationStatus.needs_review.value
+        change_status(
+            application,
+            CanonicalStatus.pending_admin_review,
+            "system",
+            "Demo reset reopened the review item.",
+            force=True,
+        )
         decisions += 1
         reopened += 1
 

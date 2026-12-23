@@ -41,6 +41,7 @@ from app.models.user import User  # noqa: E402
 from app.models.validation import ValidationRun  # noqa: E402
 from app.services import storage  # noqa: E402
 from app.services.references import new_reference  # noqa: E402
+from app.services.status import change_status  # noqa: E402
 from app.services.synthetic import (  # noqa: E402
     _base_portrait,
     _grade,
@@ -748,7 +749,6 @@ def _seed() -> None:
                     address=details["address"],
                     is_orphan=details["is_orphan"],
                     is_first_graduate=details["is_first_graduate"],
-                    status=spec["status"],
                     submitted_at=datetime.now(timezone.utc),
                 )
                 application.education_records = [
@@ -760,6 +760,13 @@ def _seed() -> None:
                     ),
                     _education_record(12, spec["class_12"]),
                 ]
+                change_status(
+                    application,
+                    spec["status"],
+                    None,
+                    "Seeded demo application.",
+                    force=True,
+                )
                 db.add(application)
                 db.flush()
 
@@ -828,7 +835,12 @@ def _seed() -> None:
                         db.expire_all()
                         fresh = db.get(Application, application.id)
                         if fresh is not None and fresh.review_item is None:
-                            fresh.status = ApplicationStatus.needs_review.value
+                            change_status(
+                                fresh,
+                                ApplicationStatus.needs_review.value,
+                                None,
+                                "Checks need a review by a Maatram reviewer.",
+                            )
                             fresh.review_item = ReviewItem(
                                 application_id=fresh.id,
                                 status="open",

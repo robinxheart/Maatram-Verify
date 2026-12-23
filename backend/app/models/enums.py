@@ -9,6 +9,8 @@ class Role(str, Enum):
 
 
 class ApplicationStatus(str, Enum):
+    """Legacy stored values kept readable; new writes use ``CanonicalStatus``."""
+
     draft = "draft"
     submitted = "submitted"
     processing = "processing"
@@ -16,6 +18,18 @@ class ApplicationStatus(str, Enum):
     verified = "verified"
     approved = "approved"
     rejected = "rejected"
+
+
+class CanonicalStatus(str, Enum):
+    submitted = "SUBMITTED"
+    processing = "PROCESSING"
+    verified = "VERIFIED"
+    approved = "APPROVED"
+    rejected = "REJECTED"
+    correction_required = "CORRECTION REQUIRED"
+    reverification_pending = "REVERIFICATION PENDING"
+    pending_admin_review = "PENDING ADMIN REVIEW"
+    appeal_pending = "APPEAL PENDING"
 
 
 class DocumentKind(str, Enum):

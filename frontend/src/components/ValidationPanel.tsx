@@ -71,7 +71,7 @@ function ExtractedMarks({
       };
       const patch = (previous: ApplicationDetail | undefined) =>
         previous
-          ? { ...previous, status: "processing" as const, latest_run: pending }
+          ? { ...previous, status: "PROCESSING" as const, latest_run: pending }
           : previous;
       queryClient.setQueryData<ApplicationDetail>(
         ["application", String(application.id)],
@@ -338,7 +338,7 @@ export function ValidationPanel({
     mutationFn: () => api.validateApplication(application.id),
     onSuccess: (nextRun: Run) => {
       queryClient.setQueryData<ApplicationDetail>(["application", String(application.id)], (prev) =>
-        prev ? { ...prev, latest_run: nextRun, status: "processing" } : prev,
+        prev ? { ...prev, latest_run: nextRun, status: "PROCESSING" } : prev,
       );
       void queryClient.invalidateQueries({ queryKey: ["application", String(application.id)] });
       void queryClient.invalidateQueries({ queryKey: ["application", application.id] });

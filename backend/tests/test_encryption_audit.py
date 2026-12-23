@@ -182,10 +182,22 @@ def _prepare_audit_database(path: Path) -> None:
         engine.dispose()
 
 
-def _run_audit_script(env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+def _run_audit_script(
+    env: dict[str, str], cwd: Path
+) -> subprocess.CompletedProcess[str]:
+    script = BACKEND_DIR / "scripts" / "audit_encryption.py"
+    runner = (
+        "import runpy, sys\n"
+        "sys.path.insert(0, sys.argv[1])\n"
+        "from app.core.config import Settings\n"
+        "Settings.model_config['env_file'] = None\n"
+        "script = sys.argv[2]\n"
+        "sys.argv = [script]\n"
+        "runpy.run_path(script, run_name='__main__')\n"
+    )
     return subprocess.run(
-        [sys.executable, "scripts/audit_encryption.py"],
-        cwd=BACKEND_DIR,
+        [sys.executable, "-c", runner, str(BACKEND_DIR), str(script)],
+        cwd=cwd,
         env=env,
         capture_output=True,
         text=True,
@@ -193,34 +205,48 @@ def _run_audit_script(env: dict[str, str]) -> subprocess.CompletedProcess[str]:
     )
 
 
-def test_audit_script_exit_codes(tmp_path):
+def _isolated_script_env(tmp_path: Path) -> dict[str, str]:
+    env = {
+        "APP_ENV": "test",
+        "SECRET_KEY": "test-only-secret-key",
+        "FERNET_KEY": TEST_FERNET_KEY,
+        "TEMP": str(tmp_path),
+        "TMP": str(tmp_path),
+        "PYTHONIOENCODING": "utf-8",
+    }
+    for key in ("SYSTEMROOT", "WINDIR"):
+        value = os.environ.get(key)
+        if value:
+            env[key] = value
+    return env
+
+
+def test_audit_script_exit_codes(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setitem(Settings.model_config, "env_file", None)
+
     database = tmp_path / "audit.db"
     _prepare_audit_database(database)
     storage = tmp_path / "uploads"
     (storage / "1").mkdir(parents=True)
     (storage / "1" / "good.bin").write_bytes(encrypt_bytes(b"payload"))
 
-    env = os.environ.copy()
-    env["APP_ENV"] = "test"
-    env["SECRET_KEY"] = "test-only-secret-key"
-    env["FERNET_KEY"] = TEST_FERNET_KEY
+    env = _isolated_script_env(tmp_path)
     env["DATABASE_URL"] = f"sqlite:///{database.as_posix()}"
     env["STORAGE_DIR"] = str(storage)
-    env.pop("FILE_ENCRYPTION_KEY", None)
-    env.pop("UPLOAD_DIR", None)
 
-    clean = _run_audit_script(env)
+    clean = _run_audit_script(env, tmp_path)
     assert clean.returncode == 0, clean.stdout + clean.stderr
     assert "Result: OK" in clean.stdout
 
     (storage / "1" / "plain.bin").write_bytes(b"not encrypted SECRET-MARKER")
-    dirty = _run_audit_script(env)
+    dirty = _run_audit_script(env, tmp_path)
     assert dirty.returncode == 1, dirty.stdout + dirty.stderr
     assert "1/plain.bin" in dirty.stdout
     assert "SECRET-MARKER" not in dirty.stdout
 
     missing_key_env = env.copy()
     missing_key_env.pop("FERNET_KEY", None)
-    missing = _run_audit_script(missing_key_env)
+    missing = _run_audit_script(missing_key_env, tmp_path)
     assert missing.returncode == 2
     assert "FERNET_KEY" in missing.stderr

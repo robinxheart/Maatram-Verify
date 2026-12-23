@@ -16,7 +16,7 @@ from app.models.application import Application, EducationRecord
 from app.models.base import utcnow
 from app.models.document import AadhaarRecord, Document, ExtractedMark, OcrResult
 from app.models.enums import (
-    ApplicationStatus,
+    CanonicalStatus,
     DocumentKind,
     Result,
     ReviewStatus,
@@ -36,6 +36,7 @@ from app.services.consistency import (
     subject_group_checks,
 )
 from app.services.subjects import clean, normalize_subject
+from app.services.status import change_status
 from app.services.storage import read_document_bytes
 from app.validators.aadhaar import dob_comparison, mask_number, verhoeff_valid
 from app.validators.photo import PhotoAnalysis, PhotoUnreadable, analyze_photo
@@ -1247,7 +1248,12 @@ def _sync_review(
     now = utcnow()
 
     if passed:
-        application.status = ApplicationStatus.verified.value
+        change_status(
+            application,
+            CanonicalStatus.verified,
+            None,
+            "Verification checks passed.",
+        )
         if existing is not None and existing.status in (
             ReviewStatus.open.value,
             ReviewStatus.in_review.value,
@@ -1259,7 +1265,12 @@ def _sync_review(
             existing.decided_at = now
         return
 
-    application.status = ApplicationStatus.needs_review.value
+    change_status(
+        application,
+        CanonicalStatus.pending_admin_review,
+        None,
+        "Checks need a review by a Maatram reviewer.",
+    )
     if existing is None:
         existing = ReviewItem(application_id=application.id, status=ReviewStatus.open.value)
         db.add(existing)
@@ -1780,7 +1791,12 @@ def run_validation(run_id: int, session_factory: SessionFactory) -> None:
 
         run.status = RunStatus.running.value
         run.started_at = utcnow()
-        application.status = ApplicationStatus.processing.value
+        change_status(
+            application,
+            CanonicalStatus.processing,
+            None,
+            "Verification checks are running.",
+        )
         db.commit()
 
         try:
@@ -1796,7 +1812,12 @@ def run_validation(run_id: int, session_factory: SessionFactory) -> None:
                 run.finished_at = utcnow()
                 failed_application = db.get(Application, run.application_id)
                 if failed_application is not None:
-                    failed_application.status = ApplicationStatus.needs_review.value
+                    change_status(
+                        failed_application,
+                        CanonicalStatus.pending_admin_review,
+                        None,
+                        "Verification could not finish. A reviewer will check the application.",
+                    )
                 write_audit(
                     db,
                     action="validation.failed",

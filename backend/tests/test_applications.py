@@ -19,7 +19,7 @@ def test_student_creates_application(client, student_headers):
     assert body["mother_name"] == "Lakshmi Student"
     assert body["is_orphan"] is False
     assert body["is_first_graduate"] is True
-    assert body["status"] == "submitted"
+    assert body["status"] == "SUBMITTED"
     assert "program" not in body
     assert [record["class_level"] for record in body["education"]] == [10, 11, 12]
     class_12 = next(record for record in body["education"] if record["class_level"] == 12)
@@ -126,7 +126,7 @@ def test_admin_overview(client, student_headers, admin_headers):
     assert response.status_code == 200
     body = response.json()
     assert body["total_applications"] == 1
-    assert body["by_status"]["submitted"] == 1
+    assert body["by_status"]["SUBMITTED"] == 1
 
 
 def test_admin_overview_streams_recent_validation_activity(

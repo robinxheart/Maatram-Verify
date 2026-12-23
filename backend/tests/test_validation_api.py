@@ -183,7 +183,7 @@ def test_validation_records_mismatch_missing_subject_and_review(
     assert response.status_code == 202, response.text
 
     detail = client.get(f"/api/applications/{application_id}", headers=student_headers).json()
-    assert detail["status"] == "needs_review"
+    assert detail["status"] == "PENDING ADMIN REVIEW"
     run = detail["latest_run"]
     assert run["status"] == "completed"
     assert run["overall"] == "fail"
@@ -241,7 +241,7 @@ def test_passing_run_verifies_application(client, student_headers, monkeypatch):
     response = client.post(f"/api/applications/{application_id}/validate", headers=student_headers)
     assert response.status_code == 202, response.text
     detail = client.get(f"/api/applications/{application_id}", headers=student_headers).json()
-    assert detail["status"] == "verified"
+    assert detail["status"] == "VERIFIED"
     assert detail["latest_run"]["overall"] == "pass"
     assert detail["latest_run"]["summary"]["critical"] == 0
     assert detail["latest_run"]["summary"]["verdict"] == (
@@ -292,7 +292,7 @@ def test_photo_failures_reach_the_report(client, student_headers, monkeypatch):
     assert response.status_code == 202, response.text
     detail = client.get(f"/api/applications/{application_id}", headers=student_headers).json()
     run = detail["latest_run"]
-    assert detail["status"] == "needs_review"
+    assert detail["status"] == "PENDING ADMIN REVIEW"
     assert run["overall"] == "fail"
     assert run["summary"]["critical"] == 1
     assert run["summary"]["warnings"] == 1
@@ -338,7 +338,7 @@ def test_consistency_flags_reach_the_review_reasons_and_queue(
     detail = client.get(
         f"/api/applications/{application_id}", headers=admin_headers
     ).json()
-    assert detail["status"] == "needs_review"
+    assert detail["status"] == "PENDING ADMIN REVIEW"
     consistency = [
         finding
         for finding in detail["latest_run"]["findings"]

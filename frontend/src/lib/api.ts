@@ -928,7 +928,73 @@ export const api = {
     request<{ total: number; items: AuditEntry[] }>(
       `/admin/audit?page=${page}${applicationId ? `&application_id=${applicationId}` : ""}`,
     ),
+  notifications: (params?: {
+    unread_only?: boolean;
+    page?: number;
+    page_size?: number;
+  }) => {
+    const query = new URLSearchParams();
+    if (params?.unread_only) query.set("unread_only", "true");
+    if (params?.page) query.set("page", String(params.page));
+    if (params?.page_size) query.set("page_size", String(params.page_size));
+    const suffix = query.toString() ? `?${query}` : "";
+    return request<NotificationList>(`/notifications${suffix}`);
+  },
+  notificationUnreadCount: () =>
+    request<{ unread: number }>("/notifications/unread-count"),
+  markNotificationRead: (id: number) =>
+    request<NotificationItem>(`/notifications/${id}/read`, { method: "POST" }),
+  markAllNotificationsRead: () =>
+    request<{ updated: number; unread: number }>("/notifications/read-all", {
+      method: "POST",
+    }),
+  notificationPreferences: () =>
+    request<NotificationPreferences>("/notifications/preferences"),
+  updateNotificationPreferences: (payload: NotificationPreferencesInput) =>
+    request<NotificationPreferences>("/notifications/preferences", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
 };
+
+export interface NotificationItem {
+  id: number;
+  event_type: string;
+  title_en: string;
+  title_ta: string;
+  message_en: string;
+  message_ta: string;
+  application_id: number | null;
+  is_read: boolean;
+  created_at: string;
+}
+
+export interface NotificationList {
+  items: NotificationItem[];
+  total: number;
+  unread: number;
+}
+
+export interface NotificationPreferences {
+  email_enabled: boolean;
+  sms_enabled: boolean;
+  whatsapp_enabled: boolean;
+  email: string | null;
+  phone: string | null;
+  whatsapp: string | null;
+  contacts_confirmed: boolean;
+  contacts_confirmed_at: string | null;
+}
+
+export interface NotificationPreferencesInput {
+  email_enabled: boolean;
+  sms_enabled: boolean;
+  whatsapp_enabled: boolean;
+  email: string | null;
+  phone: string | null;
+  whatsapp: string | null;
+  confirm_contacts: boolean;
+}
 
 export interface AuditEntry {
   id: number;

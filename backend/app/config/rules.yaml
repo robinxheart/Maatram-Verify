@@ -314,5 +314,5 @@ evaluation:
   min_document_field_accuracy: 0.90
 
 notifications:
-  appeal_deadline_days: 30
+  appeal_deadline_days: 7
   short_message_max_chars: 280

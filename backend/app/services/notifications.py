@@ -77,7 +77,7 @@ def _notification_config() -> dict[str, Any]:
 
 
 def appeal_deadline_days() -> int:
-    return int(_notification_config().get("appeal_deadline_days", 30))
+    return int(_notification_config()["appeal_deadline_days"])
 
 
 def short_message_limit() -> int:

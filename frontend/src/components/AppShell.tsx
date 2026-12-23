@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
-import { NavLink, useLocation, useNavigate } from "react-router-dom";
+import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import {
   ClipboardCheck,
   Eye,
@@ -12,10 +12,12 @@ import {
   Plus,
   ScrollText,
   ShieldCheck,
+  User,
   X,
 } from "lucide-react";
 import { clsx } from "clsx";
 import { useAuth } from "../lib/auth";
+import { NotificationBell } from "./NotificationBell";
 import { Brand } from "./ui";
 
 interface NavItem {
@@ -29,6 +31,7 @@ const studentNav: NavItem[] = [
   { to: "/overview", label: "Overview", icon: LayoutDashboard, end: true },
   { to: "/applications", label: "My applications", icon: FileText, end: true },
   { to: "/applications/new", label: "New application", icon: Plus, end: true },
+  { to: "/profile", label: "Profile", icon: User, end: true },
 ];
 
 const adminNav: NavItem[] = [
@@ -38,6 +41,7 @@ const adminNav: NavItem[] = [
   { to: "/admin/accuracy", label: "Accuracy", icon: Gauge, end: true },
   { to: "/admin/audit", label: "Audit log", icon: ScrollText, end: true },
   { to: "/admin/document-access", label: "Document access", icon: Eye, end: true },
+  { to: "/profile", label: "Profile", icon: User, end: true },
 ];
 
 function initials(name: string): string {
@@ -172,9 +176,17 @@ export function AppShell({ children }: { children: ReactNode }) {
           <Menu size={19} aria-hidden="true" />
         </button>
         <Brand size="sm" />
-        <span className="grid h-8 w-8 place-items-center rounded-[2px] border border-line-strong bg-surface font-mono text-[11px] text-ink-soft">
-          {user ? initials(user.full_name) : "—"}
-        </span>
+        <div className="flex items-center gap-1">
+          <NotificationBell />
+          <Link
+            to="/profile"
+            className="grid h-8 w-8 place-items-center rounded-[2px] border border-line-strong bg-surface font-mono text-[11px] text-ink-soft"
+            aria-label="Profile"
+            title="Profile"
+          >
+            {user ? initials(user.full_name) : "—"}
+          </Link>
+        </div>
       </header>
 
       {open ? (
@@ -203,6 +215,20 @@ export function AppShell({ children }: { children: ReactNode }) {
       ) : null}
 
       <main className="min-w-0">
+        <header className="sticky top-0 z-20 hidden h-14 items-center justify-end gap-2 border-b border-line bg-paper/95 px-8 backdrop-blur-sm md:flex">
+          <NotificationBell />
+          <Link
+            to="/profile"
+            className="flex items-center gap-2 rounded-[2px] px-2 py-1 text-[12.5px] text-ink-soft transition-colors duration-150 hover:bg-paper-deep hover:text-ink"
+            aria-label="Profile"
+            title="Profile"
+          >
+            <span className="grid h-7 w-7 place-items-center rounded-[2px] border border-line-strong bg-surface font-mono text-[10px] text-ink-soft">
+              {user ? initials(user.full_name) : "—"}
+            </span>
+            <span className="hidden lg:inline">{user?.full_name}</span>
+          </Link>
+        </header>
         <div className="mx-auto w-full max-w-[1200px] px-5 py-7 sm:px-8 md:px-10 md:py-10">
           {children}
         </div>

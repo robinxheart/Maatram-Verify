@@ -8,6 +8,8 @@ import { OverviewPage } from "./pages/student/OverviewPage";
 import { ApplicationsPage } from "./pages/student/ApplicationsPage";
 import { NewApplicationPage } from "./pages/student/NewApplicationPage";
 import { ApplicationDetailPage } from "./pages/student/ApplicationDetailPage";
+import { NotificationsPage } from "./pages/NotificationsPage";
+import { ProfilePage } from "./pages/ProfilePage";
 import { AdminOverviewPage } from "./pages/admin/AdminOverviewPage";
 import { AdminApplicationsPage } from "./pages/admin/AdminApplicationsPage";
 import { ReviewQueuePage } from "./pages/admin/ReviewQueuePage";
@@ -93,6 +95,23 @@ export default function App() {
         element={
           <ProtectedRoute>
             <ApplicationDetailPage />
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path="/notifications"
+        element={
+          <ProtectedRoute>
+            <NotificationsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/profile"
+        element={
+          <ProtectedRoute>
+            <ProfilePage />
           </ProtectedRoute>
         }
       />

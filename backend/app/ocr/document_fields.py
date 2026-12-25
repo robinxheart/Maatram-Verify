@@ -12,10 +12,11 @@ from datetime import date, datetime
 from typing import Any, Sequence
 
 from app.ocr.types import Extraction, Field, OcrPage
+from app.services.qr_verification import analyze_qr
 from app.validators.aadhaar import (
     best_candidate,
-    compare_qr,
     mask_number,
+    status_text_for,
     verhoeff_valid,
 )
 
@@ -233,6 +234,8 @@ def extract_aadhaar(
     pages: Sequence[OcrPage],
     raw_text: str,
     qr_payloads: Sequence[str] = (),
+    *,
+    qr_detected: bool | None = None,
 ) -> Extraction:
     flattened = re.sub(r"\s+", " ", raw_text or "")
     number, checksum_valid = best_candidate(flattened)
@@ -280,15 +283,29 @@ def extract_aadhaar(
     if extracted_dob is None and extracted_year is None:
         warnings.append("Neither a date of birth nor a year of birth could be read.")
 
-    qr = compare_qr(list(qr_payloads), number)
-    if qr["status"] == "not_detected":
-        warnings.append("No readable QR code was found on the Aadhaar.")
-    elif qr["status"] == "unreadable":
-        warnings.append("A QR code was found but its payload could not be read.")
-    elif qr["status"] == "mismatch":
+    document_fields = {
+        "aadhaar_last4": number[-4:] if number else None,
+        "name": name_value,
+        "date_of_birth": extracted_dob.isoformat() if extracted_dob else None,
+        "year_of_birth": extracted_year,
+        "gender": _clean(gender_text) or None,
+        "address": _clean(address_text) or None,
+    }
+    detected = bool(qr_detected) if qr_detected is not None else bool(qr_payloads)
+    qr_result = analyze_qr(list(qr_payloads), document_fields, detected=detected)
+    qr_status = str(qr_result.get("status") or "not_detected")
+    if qr_status == "not_detected":
+        warnings.append(status_text_for("not_detected") + " on the Aadhaar.")
+    elif qr_status == "unreadable":
         warnings.append(
-            f"The QR code ({qr.get('masked') or 'unreadable'}) does not match the "
-            f"printed number ({mask_number(number) or 'unreadable'})."
+            status_text_for("unreadable") + " on the Aadhaar, or it could not be read."
+        )
+    elif qr_status == "mismatch":
+        warnings.append(
+            f"{status_text_for('mismatch')}: the QR code "
+            f"({qr_result.get('last4') and mask_number(str(qr_result.get('last4'))) or 'unreadable'}) "
+            f"does not match the printed number "
+            f"({mask_number(number) or 'unreadable'})."
         )
 
     attributes: dict[str, Any] = {
@@ -303,8 +320,8 @@ def extract_aadhaar(
         "year_of_birth": extracted_year,
         "gender": _clean(gender_text).title() if gender_text else None,
         "address": _clean(address_text) if address_text else None,
-        "qr_status": qr["status"],
-        "qr_last4": qr.get("last4"),
+        "qr_status": qr_status,
+        "qr_last4": qr_result.get("last4"),
         "checksum_valid": checksum_valid,
     }
     extraction = _extraction(
@@ -318,10 +335,12 @@ def extract_aadhaar(
     extraction.sensitive = {
         "aadhaar_number": number,
         "checksum_valid": checksum_valid,
-        "qr_status": qr["status"],
-        "qr_last4": qr.get("last4"),
+        "qr_status": qr_status,
+        "qr_last4": qr_result.get("last4"),
     }
-    extraction.qr_payloads = list(qr_payloads)
+    extraction.qr_result = dict(qr_result)
+    # Raw payloads are never retained; a payload can carry a full number.
+    extraction.qr_payloads = []
     return extraction
 
 

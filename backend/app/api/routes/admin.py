@@ -12,7 +12,12 @@ from app.db.session import get_db, get_session_factory
 from app.models.access_log import DocumentAccessLog
 from app.models.accuracy import AccuracyRun
 from app.models.application import Application
-from app.models.document import Document, ExtractedMark
+from app.models.document import (
+    Document,
+    DocumentAuthenticity,
+    DocumentQrResult,
+    ExtractedMark,
+)
 from app.models.enums import CanonicalStatus, ReviewStatus, Role, RunStatus
 from app.models.review import AuditLog, ReviewItem
 from app.models.user import User
@@ -180,6 +185,32 @@ def review_queue(
         .limit(page_size)
     ).all()
 
+    application_ids = {application.id for _, application, _ in rows}
+    qr_mismatch_applications: set[int] = set()
+    persisted_high_applications: set[int] = set()
+    if application_ids:
+        qr_mismatch_applications = set(
+            db.scalars(
+                select(DocumentQrResult.application_id).where(
+                    DocumentQrResult.application_id.in_(application_ids),
+                    DocumentQrResult.status == "mismatch",
+                )
+            ).all()
+        )
+        persisted_high_applications = set(
+            db.scalars(
+                select(Document.application_id)
+                .join(
+                    DocumentAuthenticity,
+                    DocumentAuthenticity.document_id == Document.id,
+                )
+                .where(
+                    Document.application_id.in_(application_ids),
+                    DocumentAuthenticity.band == "high",
+                )
+            ).all()
+        )
+
     actor_ids = {
         actor_id
         for item, _, _ in rows
@@ -199,6 +230,21 @@ def review_queue(
     items = []
     for item, application, run in rows:
         summary = (run.summary or {}) if run is not None else {}
+        authenticity = summary.get("authenticity")
+        high_risk = application.id in qr_mismatch_applications or (
+            application.id in persisted_high_applications
+        )
+        if isinstance(authenticity, dict):
+            high_risk = (
+                high_risk
+                or any(
+                    isinstance(document, dict)
+                    and str(document.get("band") or "").lower() == "high"
+                    for document in authenticity.get("documents") or []
+                )
+                or bool(authenticity.get("duplicates"))
+                or bool(authenticity.get("reuse"))
+            )
         items.append(
             {
                 "id": item.id,
@@ -210,6 +256,7 @@ def review_queue(
                 "status": item.status,
                 "priority": item.priority,
                 "reasons": item.reasons or [],
+                "high_risk": high_risk,
                 "run_id": item.run_id,
                 "overall": run.overall if run is not None else None,
                 "matched": summary.get("matched", 0),

@@ -227,6 +227,7 @@ aadhaar:
   number_length: 12
   mask_prefix: "XXXX XXXX"
   qr:
+    config_version: "3c-2026-12"
     # A missing QR is a warning, not a rejection: photocopies and older cards
     # often lose it. A decoded QR that disagrees with the printed number is a
     # hard failure.
@@ -316,3 +317,118 @@ evaluation:
 notifications:
   appeal_deadline_days: 7
   short_message_max_chars: 280
+
+authenticity:
+  # Authenticity indicators are advisory: they never auto-reject.
+  # Images are downscaled to max_dimension on the long side before analysis.
+  max_dimension: 1600
+  config_version: "3b-2026-12"
+  scoring:
+    max_score: 100
+    low_below: 30        # score below this is band "low"
+    high_at_least: 65    # score at or above this is band "high"
+  quality:
+    min_dimension: 96
+    min_sharpness: 15.0
+    min_contrast: 8.0
+    max_reliable_jpeg_luma_quant_mean: 50.0
+    max_blockiness: 2.1
+    blockiness_block: 8
+  metadata:
+    weight: 0.10
+    editing_software:
+      - Photoshop
+      - GIMP
+      - Canva
+      - Pixlr
+      - Photopea
+      - Affinity Photo
+      - Paint.NET
+      - Corel PHOTO-PAINT
+      - CorelDRAW
+      - Adobe Illustrator
+      - Inkscape
+      - Figma
+      - Lightroom
+      - Snapseed
+      - Picsart
+      - Facetune
+      - Pixelmator
+      - ACDSee
+      - Krita
+      - Sumo Paint
+      - Remove.bg
+    creation_modification_gap_hours: 24
+    software_strength: 0.85
+    date_mismatch_strength: 0.65
+  ela:
+    weight: 0.20
+    jpeg_quality: 90
+    block_size: 8
+    mad_floor: 0.4
+    min_block_deviation: 1.0
+    min_region_z: 4.0
+    min_outlier_blocks: 2
+    max_outlier_fraction: 0.5
+    strength_scale: 2.0
+  noise_inconsistency:
+    weight: 0.15
+    grid_rows: 4
+    grid_cols: 4
+    blur_sigma: 1.2
+    min_tile_contrast: 4.0
+    min_noise_signal: 1.0
+    min_valid_tiles: 4
+    min_outlier_tiles: 1
+    max_outlier_fraction: 0.5
+    mismatch_ratio: 2.2
+    z_threshold: 3.5
+    mad_floor: 0.4
+    strength_scale: 2.0
+  copy_move:
+    weight: 0.20
+    orb_features: 2000
+    knn_candidates: 5
+    ratio_test: 0.75
+    max_hamming_distance: 64
+    min_keypoints: 24
+    min_cluster_matches: 10
+    translation_tolerance_px: 10
+    min_shift_fraction: 0.04
+    min_region_side_fraction: 0.04
+    min_region_area_fraction: 0.004
+    max_region_area_fraction: 0.75
+    strength_scale: 2.0
+  text_consistency:
+    weight: 0.10
+    min_words: 6
+    min_column_words: 4
+    min_word_confidence: 20.0
+    min_word_size: 4
+    height_ratio_threshold: 1.35
+    baseline_ratio_threshold: 0.35
+    column_skew_ratio_threshold: 0.3
+    row_overlap_ratio: 0.4
+    column_overlap_ratio: 0.5
+    strength_scale: 2.0
+  photo_manipulation:
+    weight: 0.25
+    jpeg_quality: 90
+    min_face_dimension: 24
+    min_face_area_fraction: 0.01
+    min_rest_pixels: 1500
+    face_margin_ratio: 0.15
+    ela_noise_floor: 1.0
+    sharpness_floor: 4.0
+    ela_ratio_threshold: 2.0
+    sharpness_ratio_threshold: 2.5
+    ela_weight: 0.5
+    sharpness_weight: 0.5
+    trigger_score: 1.0
+    strength_scale: 1.5
+
+pan:
+  # PAN format is AAAAA9999A. The fourth character identifies the holder
+  # type and must be one of the configured codes.
+  pattern: '^[A-Z]{5}[0-9]{4}[A-Z]$'
+  holder_types: [A, B, C, F, G, H, J, L, P, T]

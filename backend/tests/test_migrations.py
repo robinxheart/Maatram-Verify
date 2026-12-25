@@ -76,6 +76,8 @@ def test_migrates_copy_of_seeded_database_without_data_loss(tmp_path):
             "0002_application_status_history",
             "0003_application_status_history_public_reason",
             "0004_notifications",
+            "0005_document_authenticity",
+            "0006_document_qr_results",
         ]
         assert result.backup_path is not None
         assert result.backup_path.exists()
@@ -86,6 +88,9 @@ def test_migrates_copy_of_seeded_database_without_data_loss(tmp_path):
         backup_tables = _table_names(result.backup_path)
         assert "document_access_log" not in backup_tables
         assert "application_status_history" not in backup_tables
+        assert "document_authenticity" not in backup_tables
+        assert "document_reuse_hashes" not in backup_tables
+        assert "document_qr_results" not in backup_tables
         assert "schema_migrations" not in backup_tables
         assert _counts(result.backup_path) == before
 
@@ -97,6 +102,9 @@ def test_migrates_copy_of_seeded_database_without_data_loss(tmp_path):
         assert "notifications" in migrated_tables
         assert "notification_outbox" in migrated_tables
         assert "user_notification_preferences" in migrated_tables
+        assert "document_authenticity" in migrated_tables
+        assert "document_reuse_hashes" in migrated_tables
+        assert "document_qr_results" in migrated_tables
         assert "public_reason" in {
             column["name"]
             for column in inspect(engine).get_columns("application_status_history")
@@ -148,6 +156,8 @@ def test_migrates_copy_of_seeded_database_without_data_loss(tmp_path):
             "0002_application_status_history",
             "0003_application_status_history_public_reason",
             "0004_notifications",
+            "0005_document_authenticity",
+            "0006_document_qr_results",
         ]
 
         with Session(engine) as session:
@@ -198,6 +208,8 @@ def test_minimal_legacy_database_is_backed_up_beside_file(tmp_path):
             "0002_application_status_history",
             "0003_application_status_history_public_reason",
             "0004_notifications",
+            "0005_document_authenticity",
+            "0006_document_qr_results",
         ]
         assert result.backup_path is not None
         assert result.backup_path.parent == data_dir / "backups"
@@ -208,6 +220,9 @@ def test_minimal_legacy_database_is_backed_up_beside_file(tmp_path):
         migrated_legacy_tables = set(inspect(engine).get_table_names())
         assert "document_access_log" in migrated_legacy_tables
         assert "application_status_history" in migrated_legacy_tables
+        assert "document_authenticity" in migrated_legacy_tables
+        assert "document_reuse_hashes" in migrated_legacy_tables
+        assert "document_qr_results" in migrated_legacy_tables
         assert _counts_legacy(database) == (1, 1)
     finally:
         engine.dispose()
@@ -233,6 +248,8 @@ def test_init_db_skips_backup_for_empty_and_in_memory_databases(tmp_path):
             "0002_application_status_history",
             "0003_application_status_history_public_reason",
             "0004_notifications",
+            "0005_document_authenticity",
+            "0006_document_qr_results",
         ]
         assert result.backup_path is None
         assert not (tmp_path / "backups").exists()
@@ -242,6 +259,9 @@ def test_init_db_skips_backup_for_empty_and_in_memory_databases(tmp_path):
         assert "notifications" in fresh_tables
         assert "notification_outbox" in fresh_tables
         assert "user_notification_preferences" in fresh_tables
+        assert "document_authenticity" in fresh_tables
+        assert "document_reuse_hashes" in fresh_tables
+        assert "document_qr_results" in fresh_tables
         assert "public_reason" in {
             column["name"]
             for column in inspect(engine).get_columns("application_status_history")
@@ -257,6 +277,8 @@ def test_init_db_skips_backup_for_empty_and_in_memory_databases(tmp_path):
             "0002_application_status_history",
             "0003_application_status_history_public_reason",
             "0004_notifications",
+            "0005_document_authenticity",
+            "0006_document_qr_results",
         ]
         assert result.backup_path is None
         memory_tables = set(inspect(memory).get_table_names())

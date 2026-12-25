@@ -52,6 +52,7 @@ from app.schemas.application import (
 from app.services.access_log import AccessAction
 from app.services.audit import write_audit
 from app.services.notifications import notify, notify_status_change
+from app.services.redaction import redact_value
 from app.services.references import new_reference
 from app.services.status import (
     canonical_status,
@@ -112,11 +113,39 @@ def _to_detail(
         history = sorted(
             application.status_history, key=lambda row: (row.created_at, row.id or 0)
         )
+        summary = (
+            application.latest_run.summary
+            if application.latest_run
+            and isinstance(application.latest_run.summary, dict)
+            else {}
+        )
+        authenticity = summary.get("authenticity")
+        authenticity = authenticity if isinstance(authenticity, dict) else {}
+        duplicates_by_document: dict[int, list[dict]] = {}
+        reuse_by_document: dict[int, list[dict]] = {}
+        for record in authenticity.get("duplicates") or []:
+            if isinstance(record, dict) and isinstance(record.get("document_id"), int):
+                duplicates_by_document.setdefault(record["document_id"], []).append(
+                    redact_value(record)
+                )
+        for record in authenticity.get("reuse") or []:
+            if isinstance(record, dict) and isinstance(record.get("document_id"), int):
+                reuse_by_document.setdefault(record["document_id"], []).append(
+                    redact_value(record)
+                )
+        admin_documents = []
+        for doc in application.documents:
+            item = AdminDocumentOut.model_validate(doc)
+            duplicates = duplicates_by_document.get(doc.id) or []
+            reuse = reuse_by_document.get(doc.id) or []
+            if duplicates or reuse:
+                item = item.model_copy(
+                    update={"duplicates": duplicates, "reuse": reuse}
+                )
+            admin_documents.append(item)
         return AdminApplicationDetail(
             **common,
-            documents=[
-                AdminDocumentOut.model_validate(doc) for doc in application.documents
-            ],
+            documents=admin_documents,
             latest_run=(
                 AdminRunOut.model_validate(application.latest_run)
                 if application.latest_run
@@ -369,7 +398,11 @@ def download_report(
             detail="Run the checks before downloading a report.",
         )
     try:
-        data = build_validation_report(application, run)
+        data = build_validation_report(
+            application,
+            run,
+            include_admin=user.role == Role.admin.value,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 

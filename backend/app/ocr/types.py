@@ -87,6 +87,8 @@ class Extraction:
     # the full number and checksum state here for the write path only.
     sensitive: dict[str, Any] = field(default_factory=dict)
     qr_payloads: list[str] = field(default_factory=list)
+    # Structured, sanitised QR verification result (never carries raw payloads).
+    qr_result: dict[str, Any] | None = None
 
 
 class OcrEngine(Protocol):

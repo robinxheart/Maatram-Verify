@@ -9,6 +9,7 @@ controlled perturbations, so each photo fixture has a known rule outcome.
 
 from __future__ import annotations
 
+import io
 import json
 import random
 import shutil
@@ -16,8 +17,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import cv2
 import numpy as np
-from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
 from app.core.config import ASSETS_DIR, SYNTHETIC_DIR, rules
 from app.validators.aadhaar import verhoeff_checksum_digit, verhoeff_valid
@@ -221,6 +223,42 @@ def synthetic_aadhaar(seed: int, *, valid: bool = True) -> str:
     return number[:-1] + str((int(number[-1]) + 1) % 10)
 
 
+def _qr_image(payload: str, target: int = 220) -> Image.Image:
+    """Render one synthetic QR payload as a crisp RGB image."""
+
+    encoder = cv2.QRCodeEncoder_create()
+    matrix = encoder.encode(payload)
+    if matrix is None or matrix.size == 0:
+        raise ValueError("QR payload could not be encoded")
+    modules = max(matrix.shape)
+    scale = max(3, target // (modules + 8))
+    gray = np.where(matrix == 0, 0, 255).astype(np.uint8)
+    sized = cv2.resize(
+        gray,
+        (matrix.shape[1] * scale, matrix.shape[0] * scale),
+        interpolation=cv2.INTER_NEAREST,
+    )
+    bordered = cv2.copyMakeBorder(
+        sized,
+        4 * scale,
+        4 * scale,
+        4 * scale,
+        4 * scale,
+        cv2.BORDER_CONSTANT,
+        value=255,
+    )
+    return Image.fromarray(cv2.cvtColor(bordered, cv2.COLOR_GRAY2RGB))
+
+
+def _qr_payload_xml(number: str, name: str, dob: str, gender: str = "M") -> str:
+    """Minimal synthetic QR payload; the full number is never written to disk."""
+
+    return (
+        f'<PrintLetterBarcodeData uid="{number}" name="{name}" '
+        f'gender="{gender}" dob="{dob}"/>'
+    )
+
+
 def _render_aadhaar(
     name: str,
     number: str,
@@ -229,6 +267,7 @@ def _render_aadhaar(
     address: str,
     date_of_birth: str | None = None,
     year_of_birth: int | None = None,
+    qr_payload: str | None = None,
 ) -> Image.Image:
     width, height = CARD_SIZE
     image = Image.new("RGB", (width, height), PAPER)
@@ -293,6 +332,9 @@ def _render_aadhaar(
         font=_font("sans", 18),
         fill=MUTED,
     )
+    if qr_payload:
+        qr = _qr_image(qr_payload)
+        image.paste(qr, (width - margin - qr.width, 272))
     return image
 
 
@@ -866,6 +908,431 @@ def _document_fixtures(root: Path, seed: int) -> list[dict[str, Any]]:
     return fixtures
 
 
+def _auth_subjects(first_mark: int = 82) -> list[dict[str, Any]]:
+    marks = [first_mark, 74, 68, 91]
+    return [
+        {
+            "subject": subject,
+            "marks": mark,
+            "max_marks": 100,
+            "grade": _grade(mark),
+        }
+        for subject, mark in zip(BASE_SUBJECTS, marks)
+    ]
+
+
+def _marks_cell_box(row_index: int) -> tuple[int, int, int, int]:
+    cell_top = 550 + 58 + row_index * 74
+    return 834, cell_top + 8, 982, cell_top + 66
+
+
+def _replace_mark_digit(sheet: Image.Image, first_mark: int = 96) -> Image.Image:
+    """Paint over the first obtained-mark cell and draw a different mark."""
+
+    edited = sheet.copy()
+    draw = ImageDraw.Draw(edited)
+    left, top, right, bottom = _marks_cell_box(0)
+    draw.rectangle([left, top, right, bottom], fill=PAPER)
+    draw.text((838, 550 + 58 + 22), str(first_mark), font=_font("mono", 26), fill=INK)
+    return edited
+
+
+def _replace_name(sheet: Image.Image, name: str, *, y_offset: int = 0) -> Image.Image:
+    """Paint over the candidate name and redraw a different name."""
+
+    edited = sheet.copy()
+    draw = ImageDraw.Draw(edited)
+    draw.rectangle([106, 380, 620, 426], fill=PAPER)
+    draw.text((110, 386 + y_offset), name, font=_font("sans_bold", 27), fill=INK)
+    return edited
+
+
+def _paste_candidate_photo(
+    sheet: Image.Image,
+    photo: Image.Image,
+    *,
+    box: tuple[int, int, int, int] = (900, 1060, 216, 270),
+) -> Image.Image:
+    composed = sheet.copy()
+    x, y, width, height = box
+    resized = photo.resize((width, height), Image.Resampling.LANCZOS)
+    draw = ImageDraw.Draw(composed)
+    draw.rectangle(
+        [x - 6, y - 6, x + width + 6, y + height + 6],
+        fill=(255, 255, 255),
+        outline=LINE,
+        width=2,
+    )
+    composed.paste(resized, (x, y))
+    return composed
+
+
+def _jpeg_bytes(image: Image.Image, quality: int) -> bytes:
+    buffer = io.BytesIO()
+    image.convert("RGB").save(buffer, format="JPEG", quality=int(quality))
+    return buffer.getvalue()
+
+
+def _resave_screenshot_bytes(
+    image: Image.Image,
+    *,
+    width: int = 900,
+    first_quality: int = 72,
+    second_quality: int = 52,
+) -> bytes:
+    resized = image.convert("RGB").resize(
+        (width, max(1, int(round(image.height * width / image.width)))),
+        Image.Resampling.LANCZOS,
+    )
+    with Image.open(io.BytesIO(_jpeg_bytes(resized, first_quality))) as first:
+        first.load()
+        return _jpeg_bytes(first.convert("RGB"), second_quality)
+
+
+def _authenticity_fixtures(root: Path, seed: int, dataset_name: str) -> list[dict[str, Any]]:
+    """Generate paired tampered and clean authenticity samples with ground truth.
+
+    Every tampered sample carries one of the six controlled edit types and every
+    clean sample is a genuine unedited render (including recompressed and
+    slightly rotated scans). Only masked last-four Aadhaar digits are written to
+    ground truth. A dedicated ``authenticity/ground_truth.json`` ships beside
+    the images and the same list is embedded in ``dataset.json``.
+    """
+
+    folder = root / "authenticity"
+    folder.mkdir(parents=True, exist_ok=True)
+    samples: list[dict[str, Any]] = []
+    board = "State Board of Examinations"
+
+    def add(
+        slug: str,
+        content: Image.Image | bytes,
+        *,
+        kind: str,
+        label: str,
+        note: str,
+        tamper_type: str | None = None,
+        clean_type: str | None = None,
+        recompressed: bool = False,
+        expected: dict[str, Any] | None = None,
+        jpeg: bool = False,
+    ) -> None:
+        suffix = ".jpg" if jpeg else ".png"
+        path = folder / f"{slug}{suffix}"
+        if isinstance(content, (bytes, bytearray)):
+            path.write_bytes(bytes(content))
+        elif jpeg:
+            path.write_bytes(_jpeg_bytes(content, 80))
+        else:
+            content.save(path, format="PNG", optimize=True)
+        sample: dict[str, Any] = {
+            "id": slug,
+            "file": f"authenticity/{path.name}",
+            "mime": "image/jpeg" if jpeg else "image/png",
+            "kind": kind,
+            "label": label,
+            "recompressed": bool(recompressed),
+            "note": note,
+        }
+        if tamper_type is not None:
+            sample["tamper_type"] = tamper_type
+        if clean_type is not None:
+            sample["clean_type"] = clean_type
+        if expected is not None:
+            sample["expected"] = expected
+        samples.append(sample)
+
+    photo = _base_portrait()
+
+    # --- Tampered samples: two per edit type -------------------------------
+    for variant in range(2):
+        name = NAMES[12 + variant]
+        register = f"REG2026T{variant + 1:03d}"
+        subjects = _auth_subjects()
+        sheet = _render_sheet(name, register, 2026, board, subjects)
+
+        # 1. Edited mark digit: repaint one mark, or copy a donor cell.
+        if variant == 0:
+            edited = _replace_mark_digit(sheet, first_mark=96)
+            note = "First obtained mark repainted from 82 to 96."
+        else:
+            donor = _render_sheet(
+                name, register, 2026, board, _auth_subjects(first_mark=95)
+            )
+            box = _marks_cell_box(0)
+            edited = sheet.copy()
+            edited.paste(donor.crop(box), box[:2])
+            note = "Obtained-mark cell copy-pasted from a differently marked sheet."
+        add(
+            f"tamper-edited-mark-{variant + 1}",
+            edited,
+            kind="marksheet_12",
+            label="tampered",
+            tamper_type="edited_mark",
+            note=note,
+        )
+
+        # 2. Changed name: same-aligned repaint (variant 1) or lower baseline (variant 2).
+        name_sheet = _render_sheet(name, f"REG2026N{variant + 1:03d}", 2026, board, subjects)
+        y_offset = 0 if variant == 0 else 5
+        edited_name = _replace_name(name_sheet, "VIKRAM CHANDRAN", y_offset=y_offset)
+        add(
+            f"tamper-changed-name-{variant + 1}",
+            edited_name,
+            kind="marksheet_12",
+            label="tampered",
+            tamper_type="changed_name",
+            note=(
+                "Candidate name repainted in place."
+                if variant == 0
+                else "Candidate name repainted with a 5 px baseline shift."
+            ),
+        )
+
+        # 3. Spliced photo: a different portrait pasted into the sheet.
+        photo_sheet = _render_sheet(
+            name, f"REG2026P{variant + 1:03d}", 2026, board, subjects
+        )
+        if variant == 0:
+            with Image.open(
+                io.BytesIO(_jpeg_bytes(photo_sheet, 88))
+            ) as opened:
+                opened.load()
+                background = opened.convert("RGB")
+            spliced_photo = ImageOps.mirror(photo)
+            note = "Mirrored portrait pasted onto a JPEG-recompressed mark sheet."
+        else:
+            background = photo_sheet
+            spliced_photo = ImageEnhance.Contrast(photo).enhance(1.35).filter(
+                ImageFilter.SHARPEN
+            )
+            note = "Sharpened stand-in portrait pasted into the candidate photo box."
+        add(
+            f"tamper-spliced-photo-{variant + 1}",
+            _paste_candidate_photo(background, spliced_photo),
+            kind="marksheet_12",
+            label="tampered",
+            tamper_type="spliced_photo",
+            note=note,
+        )
+
+        # 4. Copy-moved region: duplicate a table or header block into blank space.
+        copy_sheet = _render_sheet(
+            name, f"REG2026M{variant + 1:03d}", 2026, board, subjects
+        )
+        if variant == 0:
+            block_box = (110, 608, 720, 756)
+            destination = (110, 1040)
+            note = "Two subject rows duplicated into the blank lower area."
+        else:
+            block_box = (110, 110, 860, 330)
+            destination = (380, 1040)
+            note = "Title and header block duplicated into the blank lower area."
+        block = copy_sheet.crop(block_box)
+        copy_sheet.paste(block, destination)
+        add(
+            f"tamper-copy-move-{variant + 1}",
+            copy_sheet,
+            kind="marksheet_12",
+            label="tampered",
+            tamper_type="copy_moved_region",
+            note=note,
+        )
+
+        # 5. Re-saved screenshot: altered mark or name, then screenshot-style resave.
+        if variant == 0:
+            screenshot = _replace_mark_digit(
+                _render_sheet(name, f"REG2026S{variant + 1:03d}", 2026, board, subjects),
+                first_mark=96,
+            )
+            note = "Edited mark screenshot-resized to 900 px and re-saved as JPEG twice."
+        else:
+            screenshot = _replace_name(
+                _render_sheet(name, f"REG2026S{variant + 1:03d}", 2026, board, subjects),
+                "VIKRAM CHANDRAN",
+            )
+            note = "Changed-name screenshot-resized to 900 px and re-saved as JPEG twice."
+        add(
+            f"tamper-resaved-screenshot-{variant + 1}",
+            _resave_screenshot_bytes(screenshot),
+            kind="marksheet_12",
+            label="tampered",
+            tamper_type="resaved_screenshot",
+            note=note,
+            jpeg=True,
+        )
+
+        # 6. Wrong-QR certificate: printed Aadhaar number differs from QR payload.
+        printed = synthetic_aadhaar(seed + 900 + variant * 4, valid=True)
+        qr_number = synthetic_aadhaar(seed + 901 + variant * 4, valid=True)
+        attempts = 0
+        while qr_number[-4:] == printed[-4:] or qr_number == printed:
+            attempts += 1
+            qr_number = synthetic_aadhaar(seed + 930 + variant * 10 + attempts, valid=True)
+        card_name = NAMES[16 + variant]
+        dob = "18/04/2008" if variant == 0 else "07/09/2007"
+        qr_name = card_name if variant == 0 else "OTHER STUDENT"
+        payload = _qr_payload_xml(qr_number, qr_name, dob, gender="M")
+        card = _render_aadhaar(
+            card_name,
+            printed,
+            gender="Male",
+            address="12, Gandhi Street, Chennai 600028",
+            date_of_birth=dob,
+            qr_payload=payload,
+        )
+        add(
+            f"tamper-wrong-qr-{variant + 1}",
+            card,
+            kind="aadhaar",
+            label="tampered",
+            tamper_type="wrong_qr",
+            expected={
+                "qr_mismatch": True,
+                "aadhaar_last4": printed[-4:],
+                "qr_last4": qr_number[-4:],
+            },
+            note=(
+                "Printed Aadhaar number differs from the QR payload number."
+                if variant == 0
+                else "QR payload number and name both differ from the printed card."
+            ),
+        )
+
+    # --- Clean samples ------------------------------------------------------
+    clean_sheet = _render_sheet(
+        NAMES[18], "REG2026C101", 2026, board, _auth_subjects()
+    )
+    add(
+        "clean-marksheet-scan",
+        clean_sheet,
+        kind="marksheet_12",
+        label="clean",
+        clean_type="clean_scan",
+        note="Unedited clean mark sheet render.",
+    )
+    add(
+        "clean-marksheet-photo",
+        _paste_candidate_photo(
+            _render_sheet(NAMES[19], "REG2026C102", 2026, board, _auth_subjects()),
+            photo,
+        ),
+        kind="marksheet_12",
+        label="clean",
+        clean_type="clean_scan",
+        note="Unedited mark sheet with its original stand-in portrait in place.",
+    )
+
+    clean_number = synthetic_aadhaar(seed + 940, valid=True)
+    clean_qr = _qr_payload_xml(clean_number, NAMES[20], "18/04/2008", gender="M")
+    add(
+        "clean-aadhaar-qr",
+        _render_aadhaar(
+            NAMES[20],
+            clean_number,
+            gender="Male",
+            address="12, Gandhi Street, Chennai 600028",
+            date_of_birth="18/04/2008",
+            qr_payload=clean_qr,
+        ),
+        kind="aadhaar",
+        label="clean",
+        clean_type="clean_scan",
+        expected={"qr_mismatch": False, "aadhaar_last4": clean_number[-4:]},
+        note="Synthetic Aadhaar card with a matching QR payload.",
+    )
+
+    clean_cert = _render_certificate(
+        "Income Certificate",
+        certificate_number="INC/2026/0912",
+        name=NAMES[21],
+        father_name="Suresh Babu",
+        address="40, Bazaar Street, Erode 638001",
+        issue_date="12/04/2026",
+        rows=[("Annual Income", "INR 1,80,000")],
+    )
+    add(
+        "clean-certificate",
+        clean_cert,
+        kind="income_certificate",
+        label="clean",
+        clean_type="clean_scan",
+        note="Unedited clean supporting certificate render.",
+    )
+
+    # Clean-but-recompressed (WhatsApp-style) samples.
+    recompressed_sheet = _render_sheet(
+        NAMES[22], "REG2026C201", 2026, board, _auth_subjects()
+    )
+    resized = recompressed_sheet.resize((1000, 1415), Image.Resampling.LANCZOS)
+    add(
+        "clean-recompressed-marksheet",
+        _jpeg_bytes(resized, 58),
+        kind="marksheet_12",
+        label="clean",
+        clean_type="clean_recompressed",
+        recompressed=True,
+        note="Clean mark sheet resized to 1000 px and JPEG-compressed at quality 58.",
+        jpeg=True,
+    )
+
+    recompressed_cert = _render_certificate(
+        "Community Certificate",
+        certificate_number="COM/2026/0117",
+        name=NAMES[23],
+        father_name="Mohan Raj",
+        address="31, School Street, Vellore 632001",
+        issue_date="16/05/2026",
+        rows=[("Community", "BC"), ("Category", "Backward Class")],
+    )
+    resized_cert = recompressed_cert.resize((760, 1075), Image.Resampling.LANCZOS)
+    add(
+        "clean-recompressed-certificate",
+        _jpeg_bytes(resized_cert, 45),
+        kind="community_certificate",
+        label="clean",
+        clean_type="clean_recompressed",
+        recompressed=True,
+        note="Clean certificate resized to 760 px and JPEG-compressed at quality 45.",
+        jpeg=True,
+    )
+
+    # Clean slightly rotated scans.
+    rotated_sheet, _ = _apply_variant(clean_sheet, "rotate", seed + 41)
+    add(
+        "clean-rotated-marksheet",
+        rotated_sheet,
+        kind="marksheet_12",
+        label="clean",
+        clean_type="clean_rotated",
+        note="Clean mark sheet rotated by about one degree; no content edited.",
+    )
+    rotated_cert, _ = _apply_variant(clean_cert, "rotate", seed + 43)
+    add(
+        "clean-rotated-certificate",
+        rotated_cert,
+        kind="income_certificate",
+        label="clean",
+        clean_type="clean_rotated",
+        note="Clean certificate rotated by about one degree; no content edited.",
+    )
+
+    ground_truth = {
+        "dataset": dataset_name,
+        "seed": seed,
+        "counts": {
+            "total": len(samples),
+            "tampered": sum(1 for item in samples if item["label"] == "tampered"),
+            "clean": sum(1 for item in samples if item["label"] == "clean"),
+        },
+        "samples": samples,
+    }
+    (folder / "ground_truth.json").write_text(
+        json.dumps(ground_truth, indent=2), encoding="utf-8"
+    )
+    return samples
+
+
 def generate_dataset(force: bool = True) -> dict[str, Any]:
     """Write the synthetic corpus and return its ground truth."""
 
@@ -1005,6 +1472,7 @@ def generate_dataset(force: bool = True) -> dict[str, Any]:
 
     documents = _document_fixtures(SYNTHETIC_DIR, seed)
     photos = _photo_fixtures(SYNTHETIC_DIR)
+    authenticity = _authenticity_fixtures(SYNTHETIC_DIR, seed, config["dataset"])
     dataset = {
         "dataset": config["dataset"],
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -1012,6 +1480,8 @@ def generate_dataset(force: bool = True) -> dict[str, Any]:
         "cases": cases,
         "documents": documents,
         "photos": photos,
+        "authenticity": authenticity,
+        "authenticity_ground_truth": "authenticity/ground_truth.json",
         "counts": {
             "class_12": count,
             "class_11": class11_count,

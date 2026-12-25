@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { ArrowRight, ClipboardCheck, RefreshCw, ScrollText } from "lucide-react";
+import { AlertTriangle, ArrowRight, ClipboardCheck, RefreshCw, ScrollText } from "lucide-react";
 import { clsx } from "clsx";
 import { AppShell } from "../../components/AppShell";
 import {
@@ -25,6 +25,15 @@ const TABS = [
 ] as const;
 
 type TabKey = (typeof TABS)[number]["key"];
+
+function HighRiskBadge() {
+  return (
+    <span className="inline-flex items-center gap-1.5 rounded-[2px] border border-fail/30 bg-fail-wash px-1.5 py-0.5 text-[10px] font-medium text-fail">
+      <AlertTriangle size={10} aria-hidden="true" />
+      High risk
+    </span>
+  );
+}
 
 function Priority({ value }: { value: number }) {
   const critical = value <= 20;
@@ -61,6 +70,11 @@ function QueueRow({ item }: { item: ReviewQueueItem }) {
         <span className="mt-0.5 block max-w-[34ch] truncate text-[10.5px] text-muted">
           Class 12 · {item.class_12_year ?? "—"}
         </span>
+        {item.high_risk ? (
+          <span className="mt-1 block">
+            <HighRiskBadge />
+          </span>
+        ) : null}
       </td>
       <td className="max-w-[300px] align-top">
         {item.reasons.length > 0 ? (
@@ -144,7 +158,10 @@ function QueueCard({ item }: { item: ReviewQueueItem }) {
     <article className="grid gap-3 px-4 py-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Priority value={item.priority} />
-        <StatusBadge value={item.status} />
+        <span className="flex flex-wrap items-center gap-2">
+          {item.high_risk ? <HighRiskBadge /> : null}
+          <StatusBadge value={item.status} />
+        </span>
       </div>
       <div>
         <Link

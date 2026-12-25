@@ -58,6 +58,51 @@ export type DocumentKind =
   | "photo"
   | "other";
 
+export interface DocumentAuthenticityIndicator {
+  name: string;
+  triggered: boolean;
+  strength: number;
+  reliable: boolean;
+  explanation: string;
+  evidence?: Record<string, unknown>;
+  weight: number;
+  ignored: boolean;
+  contribution: number;
+}
+
+export interface DocumentAuthenticity {
+  score: number;
+  band: string;
+  indicators: Record<string, DocumentAuthenticityIndicator>;
+  config_version: string;
+  computed_at?: string | null;
+}
+
+export interface DocumentQrResultRecord {
+  status: string;
+  status_text: string;
+  detected: boolean;
+  fields: Record<string, unknown>;
+  qr_last4: string | null;
+  signature_status: string;
+  signature_status_text: string;
+  signature_verified: boolean;
+  official_status: string;
+  official_confirmed: boolean;
+  config_version: string;
+  checked_at?: string | null;
+}
+
+export interface DocumentMatch {
+  document_id: number;
+  match_type?: string;
+  phash_distance?: number | null;
+  other_document_id?: number;
+  other_application_id?: number;
+  other_application_reference?: string | null;
+  reuse_kind?: string;
+}
+
 export interface DocumentRecord {
   id: number;
   kind: DocumentKind;
@@ -71,6 +116,10 @@ export interface DocumentRecord {
   width: number | null;
   height: number | null;
   duplicate_of_id?: number | null;
+  authenticity?: DocumentAuthenticity | null;
+  qr_result?: DocumentQrResultRecord | null;
+  duplicates?: DocumentMatch[];
+  reuse?: DocumentMatch[];
   created_at: string;
 }
 
@@ -216,6 +265,8 @@ export interface ExtractedDocument {
   ocr_status?: string;
   confidence?: Record<string, unknown>;
   warnings?: unknown[];
+  qr_result?: DocumentQrResultRecord | null;
+  authenticity?: DocumentAuthenticity | null;
 }
 
 export interface DocumentVerdict {
@@ -321,6 +372,7 @@ export interface ReviewQueueItem {
   status: string;
   priority: number;
   reasons: string[];
+  high_risk: boolean;
   run_id: number | null;
   overall: string | null;
   matched: number;
@@ -449,6 +501,90 @@ export interface AccuracyClassification {
   }[];
 }
 
+export interface AccuracyAuthenticityTamperRow {
+  tamper_type: string;
+  label: string;
+  samples: number;
+  detected: number;
+  indicator_detected: number;
+  qr_mismatch_detected: number;
+  detection_rate: number;
+}
+
+export interface AccuracyAuthenticityCleanRow {
+  clean_type: string;
+  label: string;
+  samples: number;
+  false_positives: number;
+  false_positive_rate: number;
+}
+
+export interface AccuracyAuthenticityIndicatorRow {
+  name: string;
+  label: string;
+  tampered_total: number;
+  tampered_reliable: number;
+  tampered_triggered: number;
+  tampered_hit_rate: number;
+  clean_total: number;
+  clean_reliable: number;
+  clean_triggered: number;
+  clean_false_positive_rate: number;
+  unreliable_count: number;
+  unreliable_share: number;
+}
+
+export interface AccuracyAuthenticityWeakSpot {
+  kind: string;
+  label: string;
+  detail: string;
+}
+
+export interface AccuracyAuthenticityCase {
+  id: string;
+  label: string;
+  kind: string | null;
+  tamper_type: string | null;
+  clean_type: string | null;
+  recompressed: boolean;
+  score: number | null;
+  band: string | null;
+  triggered: string[];
+  unreliable: string[];
+  qr_status: string | null;
+  detected: boolean;
+  false_positive: boolean;
+  error: string | null;
+}
+
+export interface AccuracyAuthenticitySummary {
+  samples: number;
+  tampered: {
+    total: number;
+    detected: number;
+    detection_rate: number;
+    indicator_detected: number;
+    qr_mismatch_detected: number;
+  };
+  clean: {
+    total: number;
+    false_positives: number;
+    false_positive_rate: number;
+    recompressed: {
+      total: number;
+      false_positives: number;
+      false_positive_rate: number;
+    };
+  };
+  by_tamper: AccuracyAuthenticityTamperRow[];
+  by_clean: AccuracyAuthenticityCleanRow[];
+  indicators: AccuracyAuthenticityIndicatorRow[];
+  unreliable_share: number;
+  weak_spots: AccuracyAuthenticityWeakSpot[];
+  cases: AccuracyAuthenticityCase[];
+  definition: string;
+}
+
 export interface AccuracySummary {
   status: string;
   dataset: string;
@@ -507,6 +643,7 @@ export interface AccuracySummary {
   };
   documents?: AccuracyDocumentSummary;
   classification?: AccuracyClassification;
+  authenticity?: AccuracyAuthenticitySummary | null;
   counts?: {
     class_12: number;
     class_11: number;

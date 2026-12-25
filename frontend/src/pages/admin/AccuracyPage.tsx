@@ -9,7 +9,12 @@ import {
   SectionCard,
   Skeleton,
 } from "../../components/ui";
-import { api, type AccuracyClassification, type AccuracySummary } from "../../lib/api";
+import {
+  api,
+  type AccuracyAuthenticitySummary,
+  type AccuracyClassification,
+  type AccuracySummary,
+} from "../../lib/api";
 
 function pct(value: number | null | undefined): string {
   if (value === null || value === undefined || Number.isNaN(value)) return "—";
@@ -195,6 +200,198 @@ function RunDetails({ summary }: { summary: AccuracySummary }) {
   );
 }
 
+function AuthenticityPanel({
+  authenticity,
+}: {
+  authenticity: AccuracyAuthenticitySummary;
+}) {
+  const { tampered, clean } = authenticity;
+  return (
+    <SectionCard
+      title="Authenticity and QR signals"
+      aside={
+        <span className="text-[11px] text-muted">
+          {authenticity.samples} paired synthetic samples
+        </span>
+      }
+      bodyClassName="p-0"
+    >
+      <div className="grid grid-cols-1 gap-px border-b border-line bg-line sm:grid-cols-3">
+        <div className="bg-surface px-5 py-4">
+          <p className="label">Tamper detection</p>
+          <p className="stat-value mt-1">{pct(tampered.detection_rate)}</p>
+          <p className="mt-1 text-[11px] leading-relaxed text-muted">
+            {tampered.detected}/{tampered.total} tampered samples flagged · QR mismatch{" "}
+            {tampered.qr_mismatch_detected}
+          </p>
+        </div>
+        <div className="bg-surface px-5 py-4">
+          <p className="label">Clean false positives</p>
+          <p className="stat-value mt-1">{pct(clean.false_positive_rate)}</p>
+          <p className="mt-1 text-[11px] leading-relaxed text-muted">
+            {clean.false_positives}/{clean.total} clean samples flagged · recompressed{" "}
+            {clean.recompressed.false_positives}/{clean.recompressed.total} (
+            {pct(clean.recompressed.false_positive_rate)})
+          </p>
+        </div>
+        <div className="bg-surface px-5 py-4">
+          <p className="label">Unreliable indicators</p>
+          <p className="stat-value mt-1">{pct(authenticity.unreliable_share)}</p>
+          <p className="mt-1 text-[11px] leading-relaxed text-muted">
+            Share of indicator evaluations whose quality gate marked the read unreliable.
+          </p>
+        </div>
+      </div>
+
+      <div className="border-b border-line">
+        <div className="flex items-baseline justify-between gap-3 px-5 py-3">
+          <p className="text-[12px] font-medium">Tampered samples</p>
+          <span className="text-[10.5px] text-muted">
+            Any reliable indicator or QR mismatch counts as detected
+          </span>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="data-table min-w-[560px]">
+            <thead>
+              <tr>
+                <th scope="col">Tamper type</th>
+                <th scope="col" className="text-right">
+                  Samples
+                </th>
+                <th scope="col" className="text-right">
+                  Detected
+                </th>
+                <th scope="col" className="text-right">
+                  Detection rate
+                </th>
+                <th scope="col" className="text-right">
+                  QR mismatch
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {authenticity.by_tamper.map((row) => (
+                <tr key={row.tamper_type}>
+                  <td className="font-medium">{row.label}</td>
+                  <td className="num">{row.samples}</td>
+                  <td className="num">{row.detected}</td>
+                  <td className="num">{pct(row.detection_rate)}</td>
+                  <td className="num">{row.qr_mismatch_detected}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="border-b border-line">
+        <div className="flex items-baseline justify-between gap-3 px-5 py-3">
+          <p className="text-[12px] font-medium">Clean samples</p>
+          <span className="text-[10.5px] text-muted">
+            Any reliable indicator flagged counts as a false positive
+          </span>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="data-table min-w-[420px]">
+            <thead>
+              <tr>
+                <th scope="col">Clean sample</th>
+                <th scope="col" className="text-right">
+                  Samples
+                </th>
+                <th scope="col" className="text-right">
+                  Flagged
+                </th>
+                <th scope="col" className="text-right">
+                  False-positive rate
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {authenticity.by_clean.map((row) => (
+                <tr key={row.clean_type}>
+                  <td className="font-medium">{row.label}</td>
+                  <td className="num">{row.samples}</td>
+                  <td className="num">{row.false_positives}</td>
+                  <td className="num">{pct(row.false_positive_rate)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="border-b border-line">
+        <div className="flex items-baseline justify-between gap-3 px-5 py-3">
+          <p className="text-[12px] font-medium">Indicators</p>
+          <span className="text-[10.5px] text-muted">
+            Derived from the real deterministic validators
+          </span>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="data-table min-w-[620px]">
+            <thead>
+              <tr>
+                <th scope="col">Indicator</th>
+                <th scope="col" className="text-right">
+                  Tampered hits
+                </th>
+                <th scope="col" className="text-right">
+                  Hit rate
+                </th>
+                <th scope="col" className="text-right">
+                  Clean flagged
+                </th>
+                <th scope="col" className="text-right">
+                  Unreliable
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {authenticity.indicators.map((row) => (
+                <tr key={row.name}>
+                  <td className="font-medium">{row.label}</td>
+                  <td className="num">
+                    {row.tampered_triggered}/{row.tampered_total}
+                  </td>
+                  <td className="num">{pct(row.tampered_hit_rate)}</td>
+                  <td className="num">
+                    {row.clean_triggered}/{row.clean_total}
+                  </td>
+                  <td className="num">
+                    {row.unreliable_count}/{row.tampered_total + row.clean_total} (
+                    {pct(row.unreliable_share)})
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {authenticity.weak_spots.length > 0 ? (
+        <div className="border-b border-line px-5 py-4">
+          <p className="text-[12px] font-medium">Weak spots (reported, not tuned away)</p>
+          <ul className="mt-2 grid gap-1.5 text-[11.5px] leading-relaxed text-muted">
+            {authenticity.weak_spots.map((spot, index) => (
+              <li key={`${spot.kind}-${spot.label}-${index}`}>
+                <span className="font-medium text-ink-soft">{spot.label}</span>
+                <span> · {spot.detail}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+
+      <div className="px-5 py-3 text-[11px] leading-relaxed text-muted">
+        {authenticity.definition} Forensic indicators are risk signals, not proof of forgery, and
+        no official Aadhaar QR verification service is connected. Authenticity scores never
+        auto-reject an application.
+      </div>
+    </SectionCard>
+  );
+}
+
 export function AccuracyPage() {
   const queryClient = useQueryClient();
   const query = useQuery({
@@ -280,6 +477,7 @@ export function AccuracyPage() {
                 <li>Income, community and first-graduate certificate fields.</li>
                 <li>Every photo rule, against labelled perturbations.</li>
                 <li>Document-type classification, as a confusion matrix.</li>
+                <li>Tampered and clean authenticity samples, including recompressed scans.</li>
               </ul>
             </div>
             <div className="card-flat bg-paper-deep/50 p-5">
@@ -583,6 +781,10 @@ export function AccuracyPage() {
                 </div>
               </SectionCard>
 
+              {summary.authenticity ? (
+                <AuthenticityPanel authenticity={summary.authenticity} />
+              ) : null}
+
               {summary.errors.length > 0 ? (
                 <SectionCard title="Cases needing attention" bodyClassName="p-0">
                   <ul className="divide-y divide-line">
@@ -615,6 +817,7 @@ export function AccuracyPage() {
                   <li>Ground truth is written with the document, never taken from OCR.</li>
                   <li>Entry errors are injected for known mismatch labels.</li>
                   <li>Photo labels come from the perturbation, not from the detector.</li>
+                  <li>Authenticity labels pair tampered edits with clean, recompressed and rotated scans.</li>
                 </ul>
               </div>
 

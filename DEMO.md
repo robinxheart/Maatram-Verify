@@ -171,6 +171,13 @@ stable.
   so OCR and classifier errors stay separable. Mean OCR confidence 95.6%, under
   a second per sheet.”*
 - Point at the confusion matrix and the supporting-document table.
+- Scroll to **Authenticity and QR signals**. Say: *“The same run scores 12 tampered
+  and 8 clean samples, including clean recompressed and rotated scans. Tampered
+  detection is 12 of 12 with QR mismatch caught on both wrong-QR cards, but every
+  clean sample also tripped at least one indicator, and 40.8% of indicator
+  evaluations were marked unreliable. These are risk signals, not proof of
+  forgery, so they never auto-reject; the page reports those weak spots instead
+  of hiding them.”*
 - Say: *“The evaluation uses the same thresholds as production and writes the
   same numbers to `backend/reports/accuracy.md`. No real student document is
   used anywhere.”*
@@ -232,6 +239,21 @@ the audit log. The references and the accuracy run do not change.
 
 ---
 
+## Honest limitations
+
+- **Forensic authenticity indicators are risk signals, not proof of forgery.**
+  Metadata, error-level analysis, noise consistency, copy-move, text consistency
+  and photo manipulation are deterministic heuristics. On the synthetic
+  evaluation set they detect 12/12 tampered samples but flag 8/8 clean samples
+  (including the recompressed and rotated scans), and 40.8% of indicator
+  evaluations are marked unreliable. Thresholds are left as configured and the
+  weak spots are shown on the Accuracy page.
+- **No official Aadhaar QR service is connected.** The QR check only compares
+  the decoded synthetic payload with the printed card fields. It does not verify
+  a UIDAI signature or call any government service.
+- Authenticity scores never auto-reject an application; uncertain cases go to
+  `PENDING ADMIN REVIEW` for a human decision.
+
 ## Questions judges may ask
 
 **Why not use an LLM?**
@@ -245,6 +267,10 @@ blur, rotate, shadow and JPEG variants: 130/130 subject rows found, 130/130
 marks exact, 18/18 injected mismatches found, 6/6 missing subjects found, 52/52
 supporting-document fields exact, 42/42 document types classified, 20/20 photo
 rule labels correct, 95.6% mean OCR confidence and under a second per sheet.
+Authenticity evaluation adds 12 tampered and 8 clean samples: 12/12 tampered
+detected (including 2/2 wrong-QR cards), but 8/8 clean samples false-positive
+(including 2/2 recompressed and 2/2 rotated), with 40.8% of indicator
+evaluations unreliable. Treat those indicators as risk signals, not proof.
 
 **What if a PDF is uploaded?**
 PyMuPDF renders up to 12 pages at 300 DPI; magic bytes decide whether the file

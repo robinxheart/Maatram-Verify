@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.services.redaction import redact_value, sanitize_student_value
 from app.services.status import canonical_status
+from app.validators.qr import safe_qr_fields
 
 
 class _OutputModel(BaseModel):
@@ -161,6 +162,42 @@ class StudentDocumentOut(_OutputModel):
     created_at: datetime
 
 
+class AdminAuthenticityOut(_OutputModel):
+    """Admin-only authenticity analysis persisted for one document."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    score: int
+    band: str
+    indicators: dict[str, Any] = Field(default_factory=dict)
+    config_version: str
+    computed_at: datetime | None = None
+
+
+class AdminQrResultOut(_OutputModel):
+    """Admin-only QR verification result persisted for one document."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    status: str
+    status_text: str
+    detected: bool
+    fields: dict[str, Any] = Field(default_factory=dict)
+    qr_last4: str | None = None
+    signature_status: str
+    signature_status_text: str
+    signature_verified: bool
+    official_status: str
+    official_confirmed: bool
+    config_version: str
+    checked_at: datetime | None = None
+
+    @field_validator("fields", mode="before")
+    @classmethod
+    def _safe_fields(cls, value: Any) -> dict[str, Any]:
+        return safe_qr_fields(value) if isinstance(value, dict) else {}
+
+
 class AdminDocumentOut(_OutputModel):
     """Admin view with classifier evidence and duplicate pointers."""
 
@@ -179,6 +216,10 @@ class AdminDocumentOut(_OutputModel):
     height: int | None
     duplicate_of_id: int | None
     created_at: datetime
+    authenticity: AdminAuthenticityOut | None = None
+    qr_result: AdminQrResultOut | None = None
+    duplicates: list[dict[str, Any]] = Field(default_factory=list)
+    reuse: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class StudentUploadResult(_OutputModel):
@@ -255,6 +296,23 @@ class StudentRunOut(_OutputModel):
             return {}
         cleaned = sanitize_student_value(value)
         return cleaned if isinstance(cleaned, dict) else {}
+
+    @field_validator("findings", mode="before")
+    @classmethod
+    def _drop_admin_only(cls, value: Any) -> list[Any]:
+        if not value:
+            return []
+        kept: list[Any] = []
+        for item in value:
+            meta = (
+                item.get("meta")
+                if isinstance(item, dict)
+                else getattr(item, "meta", None)
+            )
+            if isinstance(meta, dict) and meta.get("admin_only"):
+                continue
+            kept.append(item)
+        return kept
 
 
 class AdminRunOut(_OutputModel):

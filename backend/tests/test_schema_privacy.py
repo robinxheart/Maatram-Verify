@@ -4,11 +4,19 @@ import io
 import json
 from datetime import datetime, timezone
 
+import fitz
 from PIL import Image
 from sqlalchemy import select
 
+from app.core.config import rules
 from app.models.access_log import DocumentAccessLog
-from app.models.document import Document, ExtractedMark, OcrResult
+from app.models.document import (
+    Document,
+    DocumentAuthenticity,
+    DocumentQrResult,
+    ExtractedMark,
+    OcrResult,
+)
 from app.models.review import AuditLog, ReviewItem
 from app.models.validation import Finding, ValidationRun
 from app.services.audit import write_audit
@@ -30,7 +38,10 @@ STUDENT_FORBIDDEN_TOKENS = (
     "meta",
     "similarity",
     "review",
-    "duplicate_of_id",
+    "duplicate",
+    "score",
+    "band",
+    "indicators",
 )
 
 
@@ -166,6 +177,35 @@ def _seed_sensitive_application(client, student_headers):
         },
         "identity_mismatches": 0,
         "consistency_findings": 3,
+        "authenticity": {
+            "status": "completed",
+            "config_version": rules()["authenticity"]["config_version"],
+            "documents": [
+                {
+                    "document_id": marksheet_id,
+                    "score": 84,
+                    "band": "high",
+                    "indicators": {"ela": {"triggered": True}},
+                }
+            ],
+            "duplicates": [
+                {
+                    "document_id": marksheet_id,
+                    "other_document_id": 999,
+                    "other_application_id": 77,
+                    "other_application_reference": "MV-OTHER-0001",
+                    "match_type": "exact",
+                }
+            ],
+            "reuse": [
+                {
+                    "document_id": marksheet_id,
+                    "reuse_kind": "register_number",
+                    "other_application_id": 77,
+                    "other_application_reference": "MV-OTHER-0001",
+                }
+            ],
+        },
         "documents": [
             {
                 "id": marksheet_id,
@@ -260,6 +300,57 @@ def _seed_sensitive_application(client, student_headers):
             )
         )
         session.add(
+            DocumentAuthenticity(
+                document_id=marksheet_id,
+                score=84,
+                band="high",
+                indicators={
+                    "ela": {
+                        "name": "ela",
+                        "triggered": True,
+                        "strength": 0.8,
+                        "reliable": True,
+                        "explanation": "Error level analysis differs from a camera image.",
+                        "evidence": {"ratio": 0.42},
+                        "weight": 0.2,
+                        "ignored": False,
+                        "contribution": 0.16,
+                    },
+                    "metadata": {
+                        "name": "metadata",
+                        "triggered": False,
+                        "strength": 0.0,
+                        "reliable": False,
+                        "explanation": "No EXIF metadata was available.",
+                        "evidence": {},
+                        "weight": 0.1,
+                        "ignored": True,
+                        "contribution": 0.0,
+                    },
+                },
+                computed_at=datetime.now(timezone.utc),
+                config_version=rules()["authenticity"]["config_version"],
+            )
+        )
+        session.add(
+            DocumentQrResult(
+                document_id=marksheet_id,
+                application_id=application_id,
+                status="mismatch",
+                status_text="QR content does not match document",
+                detected=True,
+                fields={"aadhaar_last4": {"qr": "9012", "document": "9012", "match": False}},
+                qr_last4="9012",
+                signature_status="not_verifiable",
+                signature_status_text="Signature not verifiable offline",
+                signature_verified=False,
+                official_status="not_configured",
+                official_confirmed=False,
+                config_version=rules()["aadhaar"]["qr"]["config_version"],
+                checked_at=datetime.now(timezone.utc),
+            )
+        )
+        session.add(
             ExtractedMark(
                 document_id=marksheet_id,
                 application_id=application_id,
@@ -326,7 +417,12 @@ def test_student_responses_use_allow_lists_on_every_endpoint(
     matrix = summary["identity_matrix"]
     assert matrix["checked"] == 1
     assert "similarity" not in matrix["fields"][0]["values"][0]
-    assert "classification" not in summary["documents"][0]
+    assert "classification" not in student_body["latest_run"]["summary"]["documents"][0]
+    assert "authenticity" not in summary
+    for forbidden in ("score", "band", "indicators", "duplicate", "qr", "authenticity"):
+        assert all(
+            forbidden not in key for key in _all_keys(student_body)
+        ), forbidden
     assert MASKED in summary["documents"][0]["filename"]
 
     extracted = client.get(
@@ -342,11 +438,29 @@ def test_student_responses_use_allow_lists_on_every_endpoint(
     assert "classification" not in meta_body
     assert "duplicate_of_id" not in meta_body
 
+    access = client.get(
+        f"/api/applications/{application_id}/document-access",
+        headers=student_headers,
+    )
+    assert access.status_code == 200, access.text
+    _assert_student_safe(access.json())
+    notifications = client.get("/api/notifications", headers=student_headers)
+    assert notifications.status_code == 200, notifications.text
+    _assert_student_safe(notifications.json())
+
     report = client.get(
         f"/api/applications/{application_id}/report.pdf", headers=student_headers
     )
     assert report.status_code == 200
     assert report.content.startswith(b"%PDF-")
+    document = fitz.open(stream=report.content, filetype="pdf")
+    try:
+        report_text = "\n".join(page.get_text() for page in document)
+    finally:
+        document.close()
+    assert "Authenticity summary" not in report_text
+    assert NUMBER not in report_text
+    assert SPACED not in report_text
 
     admin_detail = client.get(
         f"/api/applications/{application_id}", headers=admin_headers
@@ -363,9 +477,19 @@ def test_student_responses_use_allow_lists_on_every_endpoint(
         document for document in admin_body["documents"] if document["id"] == photo_id
     )
     assert admin_marksheet["classification"]["method"] == "override"
+    assert admin_marksheet["authenticity"]["score"] == 84
+    assert admin_marksheet["authenticity"]["band"] == "high"
+    assert admin_marksheet["authenticity"]["indicators"]["ela"]["triggered"] is True
+    assert admin_marksheet["qr_result"]["status_text"] == "QR content does not match document"
+    assert admin_marksheet["duplicates"][0]["other_application_reference"] == "MV-OTHER-0001"
+    assert admin_marksheet["reuse"][0]["reuse_kind"] == "register_number"
+    assert admin_photo["authenticity"] is None
     assert admin_photo["duplicate_of_id"] == marksheet_id
     assert admin_body["latest_run"]["summary"]["engine"] == "tesseract"
     assert admin_body["latest_run"]["summary"]["ocr_confidence"] == 91.4
+    assert admin_body["latest_run"]["summary"]["authenticity"]["documents"][0]["score"] == 84
+    assert NUMBER not in json.dumps(admin_body["latest_run"]["summary"]["authenticity"])
+    assert SPACED not in json.dumps(admin_body["latest_run"]["summary"]["authenticity"])
     admin_matrix = admin_body["latest_run"]["summary"]["identity_matrix"]
     assert admin_matrix["fields"][0]["values"][1]["similarity"] == 95.0
     assert (
@@ -383,6 +507,18 @@ def test_student_responses_use_allow_lists_on_every_endpoint(
     assert admin_meta.status_code == 200
     assert admin_meta.json()["classification"]["method"] == "override"
     assert admin_meta.json()["duplicate_of_id"] is None
+    assert admin_meta.json()["authenticity"]["score"] == 84
+    assert admin_meta.json()["qr_result"]["status_text"] == "QR content does not match document"
+
+    admin_extracted = client.get(
+        f"/api/documents/{marksheet_id}/extracted", headers=admin_headers
+    )
+    assert admin_extracted.status_code == 200
+    assert admin_extracted.json()["authenticity"]["band"] == "high"
+    assert admin_extracted.json()["qr_result"]["status"] == "mismatch"
+    assert extracted.status_code == 200
+    assert "authenticity" not in extracted.json()
+    assert "qr_result" not in extracted.json()
 
     monkeypatch.setattr(applications_route, "run_validation", lambda *a, **k: None)
     validated = client.post(

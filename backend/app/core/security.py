@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import hmac
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -70,3 +72,23 @@ def encrypt_text(value: str) -> str:
 
 def decrypt_text(token: str) -> str:
     return _fernet().decrypt(token.encode("utf-8")).decode("utf-8")
+
+
+def reuse_value_hmac(value: str, *, domain: str = "reuse") -> str:
+    """HMAC-SHA256 fingerprint keyed from the application secret.
+
+    The digest is deterministic for one configured secret, cannot be reversed
+    to the source value and carries a domain label so Aadhaar and register
+    hashes never collide.
+    """
+
+    secret = get_settings().secret_key or ""
+    if not secret:
+        raise RuntimeError("SECRET_KEY is not configured")
+    key = hmac.new(
+        secret.encode("utf-8"),
+        b"maatram-verify/reuse-hash/v1",
+        hashlib.sha256,
+    ).digest()
+    message = f"{domain}\0{value}".encode("utf-8")
+    return hmac.new(key, message, hashlib.sha256).hexdigest()

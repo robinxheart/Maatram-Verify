@@ -35,6 +35,30 @@ KIND_ORDER = (
     "photo",
 )
 
+AUTH_INDICATOR_LABELS = {
+    "metadata": "Metadata",
+    "ela": "Error level analysis",
+    "noise_inconsistency": "Noise consistency",
+    "copy_move": "Copy-move region",
+    "text_consistency": "Text consistency",
+    "photo_manipulation": "Photo manipulation",
+}
+AUTH_TAMPER_LABELS = {
+    "edited_mark": "Edited mark digit",
+    "changed_name": "Changed name",
+    "spliced_photo": "Spliced photo",
+    "copy_moved_region": "Copy-moved region",
+    "resaved_screenshot": "Re-saved screenshot",
+    "wrong_qr": "Wrong-QR certificate",
+}
+AUTH_CLEAN_LABELS = {
+    "clean_scan": "Clean scan",
+    "clean_recompressed": "Clean recompressed",
+    "clean_rotated": "Clean rotated",
+}
+AUTH_TAMPER_ORDER = tuple(AUTH_TAMPER_LABELS)
+AUTH_CLEAN_ORDER = tuple(AUTH_CLEAN_LABELS)
+
 
 def _text(value: Any) -> str:
     return re.sub(r"\s+", " ", str(value or "")).strip().casefold()
@@ -50,6 +74,12 @@ def _subject_key(value: Any) -> str:
 
 def _ratio(numerator: int | float, denominator: int | float) -> float:
     return round(float(numerator) / float(denominator), 4) if denominator else 1.0
+
+
+def _share(numerator: int | float, denominator: int | float) -> float:
+    """Rate where an empty denominator means zero events, never 100%."""
+
+    return round(float(numerator) / float(denominator), 4) if denominator else 0.0
 
 
 def _prf(tp: int, fp: int, fn: int) -> dict[str, float]:
@@ -406,6 +436,348 @@ def _score_photos(dataset: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _score_authenticity(dataset: dict[str, Any]) -> dict[str, Any] | None:
+    """Score tampered and clean authenticity samples with the real validators.
+
+    Detection means any reliable authenticity indicator triggered and/or an
+    Aadhaar QR code decoded to a mismatching number. A clean sample flagged by
+    the same test is a false positive. No threshold is tuned here.
+    """
+
+    samples = dataset.get("authenticity") or []
+    if not samples:
+        return None
+
+    from app.services.authenticity import analyze_document
+
+    config = rules()["authenticity"]
+    indicator_names = [
+        name
+        for name, section in config.items()
+        if isinstance(section, dict) and "weight" in section
+    ]
+    if not indicator_names:
+        indicator_names = list(AUTH_INDICATOR_LABELS)
+    indicator_stats = {
+        name: {
+            "tampered_total": 0,
+            "tampered_reliable": 0,
+            "tampered_triggered": 0,
+            "clean_total": 0,
+            "clean_reliable": 0,
+            "clean_triggered": 0,
+        }
+        for name in indicator_names
+    }
+
+    tampered_total = tampered_detected = 0
+    tampered_indicator = tampered_qr_mismatch = 0
+    clean_total = clean_fp = 0
+    recompressed_total = recompressed_fp = 0
+    tamper_rows: dict[str, dict[str, Any]] = {}
+    clean_rows: dict[str, dict[str, Any]] = {}
+    case_rows: list[dict[str, Any]] = []
+    auth_errors: list[dict[str, Any]] = []
+
+    for sample in samples:
+        sample_id = str(sample.get("id") or sample.get("file") or "sample")
+        label = str(sample.get("label") or "clean")
+        raw = b""
+        extraction = None
+        extraction_error = None
+        qr_status = None
+        try:
+            raw = (SYNTHETIC_DIR / sample["file"]).read_bytes()
+        except Exception as exc:  # noqa: BLE001 - report, do not abort the run
+            extraction_error = f"{type(exc).__name__}: {exc}"
+            auth_errors.append(
+                {
+                    "case": sample_id,
+                    "variant": sample.get("tamper_type")
+                    or sample.get("clean_type")
+                    or "authenticity",
+                    "error": extraction_error,
+                }
+            )
+        if raw:
+            try:
+                extraction = extract_document(
+                    raw, sample["mime"], kind=sample.get("kind")
+                )
+                qr_result = getattr(extraction, "qr_result", None)
+                if isinstance(qr_result, dict):
+                    qr_status = qr_result.get("status")
+            except Exception as exc:  # noqa: BLE001 - report, do not abort the run
+                extraction = None
+                extraction_error = f"{type(exc).__name__}: {exc}"
+                auth_errors.append(
+                    {
+                        "case": sample_id,
+                        "variant": sample.get("tamper_type")
+                        or sample.get("clean_type")
+                        or "authenticity",
+                        "error": extraction_error,
+                    }
+                )
+
+        analysis: dict[str, Any] = {}
+        analysis_error = None
+        if raw:
+            try:
+                analysis = analyze_document(raw, sample["mime"], extraction)
+            except Exception as exc:  # noqa: BLE001 - report, do not abort the run
+                analysis_error = f"{type(exc).__name__}: {exc}"
+                auth_errors.append(
+                    {
+                        "case": sample_id,
+                        "variant": sample.get("tamper_type")
+                        or sample.get("clean_type")
+                        or "authenticity",
+                        "error": analysis_error,
+                    }
+                )
+        indicators = analysis.get("indicators") if isinstance(analysis, dict) else None
+        indicators = indicators if isinstance(indicators, dict) else {}
+
+        triggered: list[str] = []
+        unreliable: list[str] = []
+        for name in indicator_names:
+            item = indicators.get(name)
+            item = item if isinstance(item, dict) else {}
+            reliable = bool(item.get("reliable", False))
+            hit = bool(item.get("triggered", False)) and reliable
+            if hit:
+                triggered.append(name)
+            if not reliable:
+                unreliable.append(name)
+            bucket = indicator_stats[name]
+            if label == "tampered":
+                bucket["tampered_total"] += 1
+                bucket["tampered_reliable"] += int(reliable)
+                bucket["tampered_triggered"] += int(hit)
+            else:
+                bucket["clean_total"] += 1
+                bucket["clean_reliable"] += int(reliable)
+                bucket["clean_triggered"] += int(hit)
+
+        qr_mismatch = qr_status == "mismatch"
+        detected = bool(triggered or qr_mismatch)
+        false_positive = bool(label != "tampered" and detected)
+
+        if label == "tampered":
+            tampered_total += 1
+            tampered_detected += int(detected)
+            tampered_indicator += int(bool(triggered))
+            tampered_qr_mismatch += int(qr_mismatch)
+            kind = str(sample.get("tamper_type") or "unknown")
+            row = tamper_rows.setdefault(
+                kind,
+                {
+                    "tamper_type": kind,
+                    "label": AUTH_TAMPER_LABELS.get(
+                        kind, kind.replace("_", " ").title()
+                    ),
+                    "samples": 0,
+                    "detected": 0,
+                    "indicator_detected": 0,
+                    "qr_mismatch_detected": 0,
+                },
+            )
+            row["samples"] += 1
+            row["detected"] += int(detected)
+            row["indicator_detected"] += int(bool(triggered))
+            row["qr_mismatch_detected"] += int(qr_mismatch)
+        else:
+            clean_total += 1
+            clean_fp += int(false_positive)
+            kind = str(sample.get("clean_type") or "clean")
+            row = clean_rows.setdefault(
+                kind,
+                {
+                    "clean_type": kind,
+                    "label": AUTH_CLEAN_LABELS.get(
+                        kind, kind.replace("_", " ").title()
+                    ),
+                    "samples": 0,
+                    "false_positives": 0,
+                },
+            )
+            row["samples"] += 1
+            row["false_positives"] += int(false_positive)
+            if sample.get("recompressed"):
+                recompressed_total += 1
+                recompressed_fp += int(false_positive)
+
+        case_rows.append(
+            {
+                "id": sample_id,
+                "label": label,
+                "kind": sample.get("kind"),
+                "tamper_type": sample.get("tamper_type"),
+                "clean_type": sample.get("clean_type"),
+                "recompressed": bool(sample.get("recompressed")),
+                "score": int(analysis.get("score", 0)) if analysis else None,
+                "band": analysis.get("band") if analysis else None,
+                "triggered": triggered,
+                "unreliable": unreliable,
+                "qr_status": qr_status,
+                "detected": detected,
+                "false_positive": false_positive,
+                "error": analysis_error or extraction_error,
+            }
+        )
+
+    by_tamper: list[dict[str, Any]] = []
+    ordered_tamper = [key for key in AUTH_TAMPER_ORDER if key in tamper_rows] + sorted(
+        key for key in tamper_rows if key not in AUTH_TAMPER_ORDER
+    )
+    for key in ordered_tamper:
+        row = tamper_rows[key]
+        row["detection_rate"] = _share(row["detected"], row["samples"])
+        by_tamper.append(row)
+
+    by_clean: list[dict[str, Any]] = []
+    ordered_clean = [key for key in AUTH_CLEAN_ORDER if key in clean_rows] + sorted(
+        key for key in clean_rows if key not in AUTH_CLEAN_ORDER
+    )
+    for key in ordered_clean:
+        row = clean_rows[key]
+        row["false_positive_rate"] = _share(row["false_positives"], row["samples"])
+        by_clean.append(row)
+
+    indicator_rows: list[dict[str, Any]] = []
+    unreliable_total = 0
+    evaluations_total = 0
+    for name in indicator_names:
+        bucket = indicator_stats[name]
+        total = bucket["tampered_total"] + bucket["clean_total"]
+        unreliable_count = (
+            bucket["tampered_total"]
+            - bucket["tampered_reliable"]
+            + bucket["clean_total"]
+            - bucket["clean_reliable"]
+        )
+        unreliable_total += unreliable_count
+        evaluations_total += total
+        indicator_rows.append(
+            {
+                "name": name,
+                "label": AUTH_INDICATOR_LABELS.get(
+                    name, name.replace("_", " ").title()
+                ),
+                "tampered_total": bucket["tampered_total"],
+                "tampered_reliable": bucket["tampered_reliable"],
+                "tampered_triggered": bucket["tampered_triggered"],
+                "tampered_hit_rate": _share(
+                    bucket["tampered_triggered"], bucket["tampered_total"]
+                ),
+                "clean_total": bucket["clean_total"],
+                "clean_reliable": bucket["clean_reliable"],
+                "clean_triggered": bucket["clean_triggered"],
+                "clean_false_positive_rate": _share(
+                    bucket["clean_triggered"], bucket["clean_total"]
+                ),
+                "unreliable_count": unreliable_count,
+                "unreliable_share": _share(unreliable_count, total),
+            }
+        )
+
+    weak_spots: list[dict[str, str]] = []
+    for row in by_tamper:
+        if row["detected"] < row["samples"]:
+            missed = [
+                case["id"]
+                for case in case_rows
+                if case["tamper_type"] == row["tamper_type"] and not case["detected"]
+            ]
+            weak_spots.append(
+                {
+                    "kind": "missed_tamper",
+                    "label": row["label"],
+                    "detail": (
+                        f"Detected {row['detected']}/{row['samples']} samples; "
+                        f"missed {', '.join(missed)}."
+                    ),
+                }
+            )
+    for row in by_clean:
+        if row["false_positives"]:
+            flagged = [
+                case["id"]
+                for case in case_rows
+                if case["clean_type"] == row["clean_type"] and case["false_positive"]
+            ]
+            weak_spots.append(
+                {
+                    "kind": "clean_false_positive",
+                    "label": row["label"],
+                    "detail": (
+                        f"Flagged {row['false_positives']}/{row['samples']} clean "
+                        f"samples: {', '.join(flagged)}."
+                    ),
+                }
+            )
+    for row in indicator_rows:
+        if row["tampered_total"] and row["tampered_triggered"] == 0:
+            weak_spots.append(
+                {
+                    "kind": "indicator_no_tamper_hits",
+                    "label": row["label"],
+                    "detail": (
+                        f"Triggered on {row['tampered_triggered']}/{row['tampered_total']} "
+                        f"tampered samples; reliable on "
+                        f"{row['tampered_reliable']}/{row['tampered_total']}."
+                    ),
+                }
+            )
+    for row in indicator_rows:
+        if row["unreliable_count"]:
+            weak_spots.append(
+                {
+                    "kind": "unreliable_indicator",
+                    "label": row["label"],
+                    "detail": (
+                        f"Marked unreliable on {row['unreliable_count']}/"
+                        f"{row['tampered_total'] + row['clean_total']} samples "
+                        f"({_percent(row['unreliable_share'])})."
+                    ),
+                }
+            )
+
+    return {
+        "samples": len(samples),
+        "tampered": {
+            "total": tampered_total,
+            "detected": tampered_detected,
+            "detection_rate": _share(tampered_detected, tampered_total),
+            "indicator_detected": tampered_indicator,
+            "qr_mismatch_detected": tampered_qr_mismatch,
+        },
+        "clean": {
+            "total": clean_total,
+            "false_positives": clean_fp,
+            "false_positive_rate": _share(clean_fp, clean_total),
+            "recompressed": {
+                "total": recompressed_total,
+                "false_positives": recompressed_fp,
+                "false_positive_rate": _share(recompressed_fp, recompressed_total),
+            },
+        },
+        "by_tamper": by_tamper,
+        "by_clean": by_clean,
+        "indicators": indicator_rows,
+        "unreliable_share": _share(unreliable_total, evaluations_total),
+        "weak_spots": weak_spots,
+        "cases": case_rows,
+        "errors": auth_errors,
+        "definition": (
+            "Detected = at least one reliable authenticity indicator triggered "
+            "and/or a decoded Aadhaar QR disagreed with the printed number. "
+            "A clean sample flagged by the same test is a false positive."
+        ),
+    }
+
+
 def evaluate_dataset(dataset: dict[str, Any]) -> tuple[dict[str, Any], str]:
     config = rules()["evaluation"]
     cases = dataset["cases"]
@@ -609,12 +981,17 @@ def evaluate_dataset(dataset: dict[str, Any]) -> tuple[dict[str, Any], str]:
     missing_metrics = _prf(missing_tp, missing_fp, missing_fn)
     photo = _score_photos(dataset)
     documents = _score_documents(dataset)
+    authenticity = _score_authenticity(dataset)
+    authenticity_errors: list[dict[str, Any]] = []
+    if authenticity is not None:
+        authenticity_errors = authenticity.pop("errors", [])
     classification_entries.extend(
         (row["classification_expected"], row["classification"] or "other")
         for row in documents["cases"]
     )
     classification = _confusion(classification_entries)
     errors.extend(documents["errors"])
+    errors.extend(authenticity_errors)
 
     variant_rows = []
     for variant, stats in variant_stats.items():
@@ -727,11 +1104,77 @@ def evaluate_dataset(dataset: dict[str, Any]) -> tuple[dict[str, Any], str]:
         "errors": errors[:12],
         "finished_at": datetime.now(timezone.utc).isoformat(),
     }
+    if authenticity is not None:
+        summary["authenticity"] = authenticity
     return summary, _markdown(summary)
 
 
 def _percent(value: float) -> str:
     return f"{value * 100:.1f}%"
+
+
+def _authenticity_markdown(authenticity: dict[str, Any]) -> list[str]:
+    tampered = authenticity["tampered"]
+    clean = authenticity["clean"]
+    recompressed = clean["recompressed"]
+    lines = [
+        "",
+        "## Authenticity and QR signals",
+        "",
+        f"Detection rate on tampered samples: **{_percent(tampered['detection_rate'])}** "
+        f"({tampered['detected']}/{tampered['total']}). "
+        f"False-positive rate on clean samples: **{_percent(clean['false_positive_rate'])}** "
+        f"({clean['false_positives']}/{clean['total']}); "
+        f"clean recompressed: **{_percent(recompressed['false_positive_rate'])}** "
+        f"({recompressed['false_positives']}/{recompressed['total']}). "
+        f"Indicators marked unreliable: **{_percent(authenticity['unreliable_share'])}** of "
+        f"indicator evaluations.",
+        "",
+        authenticity["definition"],
+        "",
+        "| Tamper type | Samples | Detected | Detection rate | Indicator | QR mismatch |",
+        "| --- | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for row in authenticity["by_tamper"]:
+        lines.append(
+            f"| {row['label']} | {row['samples']} | {row['detected']} | "
+            f"{_percent(row['detection_rate'])} | {row['indicator_detected']} | "
+            f"{row['qr_mismatch_detected']} |"
+        )
+    lines += [
+        "",
+        "| Clean sample | Samples | Flagged | False-positive rate |",
+        "| --- | ---: | ---: | ---: |",
+    ]
+    for row in authenticity["by_clean"]:
+        lines.append(
+            f"| {row['label']} | {row['samples']} | {row['false_positives']} | "
+            f"{_percent(row['false_positive_rate'])} |"
+        )
+    lines += [
+        "",
+        "| Indicator | Tampered triggered | Clean triggered | Unreliable |",
+        "| --- | ---: | ---: | ---: |",
+    ]
+    for row in authenticity["indicators"]:
+        lines.append(
+            f"| {row['label']} | {row['tampered_triggered']}/{row['tampered_total']} | "
+            f"{row['clean_triggered']}/{row['clean_total']} | "
+            f"{row['unreliable_count']}/{row['tampered_total'] + row['clean_total']} "
+            f"({_percent(row['unreliable_share'])}) |"
+        )
+    if authenticity["weak_spots"]:
+        lines += ["", "### Weak spots (reported, not tuned away)", ""]
+        for spot in authenticity["weak_spots"]:
+            lines.append(f"- **{spot['label']}** ({spot['kind']}): {spot['detail']}")
+    lines += [
+        "",
+        "> Honest limitation: forensic authenticity indicators are deterministic risk signals, "
+        "not proof of forgery. A clean scan can trigger an indicator, especially after "
+        "recompression, and no official Aadhaar QR verification service is connected. "
+        "Authenticity scores never auto-reject an application.",
+    ]
+    return lines
 
 
 def _markdown(summary: dict[str, Any]) -> str:
@@ -848,6 +1291,8 @@ def _markdown(summary: dict[str, Any]) -> str:
             f"| {rule_row['rule']} | {rule_row['tested']} | {rule_row['correct']} | "
             f"{_percent(rule_row['accuracy'])} |"
         )
+    if summary.get("authenticity"):
+        lines += _authenticity_markdown(summary["authenticity"])
     if summary["errors"]:
         lines += ["", "## Cases needing attention", ""]
         for error in summary["errors"]:
@@ -865,6 +1310,9 @@ def _markdown(summary: dict[str, Any]) -> str:
         "- Photo expectations are set by the controlled perturbation; every rule is measured "
         "against the same thresholds used in production.",
         "- Face detection is a Haar cascade heuristic and is reported as a warning, not a rejection.",
+        "- Authenticity and QR signals are scored on paired tampered and clean samples; a clean "
+        "sample flagged by the same test counts as a false positive, and weak indicators are "
+        "reported rather than tuned away.",
         "",
     ]
     return "\n".join(lines)

@@ -45,6 +45,31 @@ _INV = (0, 4, 3, 2, 1, 5, 6, 7, 8, 9)
 _AADHAAR_PATTERN = re.compile(r"(?<!\d)(\d{4})[\s-]?(\d{4})[\s-]?(\d{4})(?!\d)")
 _GROUPS = re.compile(r"(?<!\d)\d{4}[\s-]?\d{4}[\s-]?\d{4}(?!\d)")
 
+# The only status strings presented for QR checks and signature checks.
+QR_STATUS_MATCH = "QR content matches document"
+QR_STATUS_MISMATCH = "QR content does not match document"
+QR_STATUS_NO_QR = "No QR code found"
+SIGNATURE_STATUS_NOT_VERIFIABLE = "Signature not verifiable offline"
+SIGNATURE_STATUS_VALID = "Signature valid"
+QR_SIGNATURE_STATUS_TEXTS = (
+    QR_STATUS_MATCH,
+    QR_STATUS_MISMATCH,
+    QR_STATUS_NO_QR,
+    SIGNATURE_STATUS_NOT_VERIFIABLE,
+    SIGNATURE_STATUS_VALID,
+)
+
+
+def status_text_for(status: str | None) -> str:
+    """Map an internal QR status code to an allowed, honest status text."""
+
+    if status == "match":
+        return QR_STATUS_MATCH
+    if status == "mismatch":
+        return QR_STATUS_MISMATCH
+    # A missing QR and an unreadable QR both mean no usable QR content.
+    return QR_STATUS_NO_QR
+
 
 def digits_only(value: str | None) -> str:
     return re.sub(r"\D", "", value or "")
@@ -137,11 +162,16 @@ def _scale(image: Image.Image, maximum: int = 1600) -> Image.Image:
     )
 
 
-def decode_qr(images: Sequence[Image.Image]) -> list[str]:
-    """Decode visible QR payloads with OpenCV. Returns [] when none is found."""
+def decode_qr_result(images: Sequence[Image.Image]) -> dict[str, Any]:
+    """Decode visible QR payloads and report whether a QR was detected.
+
+    ``detected`` is true even when a QR code is visible but its payload cannot
+    be decoded, so callers can distinguish "no QR" from "unreadable QR".
+    """
 
     detector = cv2.QRCodeDetector()
     payloads: list[str] = []
+    detected = False
     for source in images:
         image = _scale(source.convert("RGB"))
         gray = cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2GRAY)
@@ -151,17 +181,34 @@ def decode_qr(images: Sequence[Image.Image]) -> list[str]:
                 payload, _points, _straight = detector.detectAndDecode(frame)
             except cv2.error:
                 payload = ""
-            if not payload:
-                try:
-                    ok, decoded, _points, _straight = detector.detectAndDecodeMulti(frame)
-                except (cv2.error, AttributeError):
-                    ok, decoded = False, ()
-                if ok:
-                    payloads.extend(str(item) for item in decoded if item)
+            if payload:
+                detected = True
+                if payload not in payloads:
+                    payloads.append(payload)
                 continue
-            if payload not in payloads:
-                payloads.append(payload)
-    return payloads
+            try:
+                found, _points = detector.detect(frame)
+            except cv2.error:
+                found = False
+            if found:
+                detected = True
+            try:
+                ok, decoded, _points, _straight = detector.detectAndDecodeMulti(frame)
+            except (cv2.error, AttributeError):
+                ok, decoded = False, ()
+            if ok:
+                for item in decoded:
+                    if item:
+                        detected = True
+                        if str(item) not in payloads:
+                            payloads.append(str(item))
+    return {"payloads": payloads, "detected": detected}
+
+
+def decode_qr(images: Sequence[Image.Image]) -> list[str]:
+    """Decode visible QR payloads with OpenCV. Returns [] when none is found."""
+
+    return decode_qr_result(images)["payloads"]
 
 
 def _payload_text(payload: str) -> str:
@@ -190,13 +237,24 @@ def parse_qr_number(payloads: Iterable[str]) -> tuple[str | None, bool]:
 
 def compare_qr(payloads: Sequence[str], printed: str | None) -> dict[str, Any]:
     if not payloads:
-        return {"status": "not_detected", "masked": None, "valid": False}
+        return {
+            "status": "not_detected",
+            "status_text": status_text_for("not_detected"),
+            "masked": None,
+            "valid": False,
+        }
     qr_number, qr_valid = parse_qr_number(payloads)
     if qr_number is None:
-        return {"status": "unreadable", "masked": None, "valid": False}
+        return {
+            "status": "unreadable",
+            "status_text": status_text_for("unreadable"),
+            "masked": None,
+            "valid": False,
+        }
     status = "match" if printed and qr_number == printed else "mismatch"
     return {
         "status": status,
+        "status_text": status_text_for(status),
         "masked": mask_number(qr_number),
         "last4": qr_number[-4:],
         "valid": qr_valid,

@@ -31,7 +31,11 @@ from app.services import preview as preview_service
 from app.services import storage
 from app.services.access_log import log_denied_access, log_document_access
 from app.services.audit import write_audit
-from app.services.document_extract import build_extracted_payload
+from app.services.document_extract import (
+    authenticity_payload,
+    build_extracted_payload,
+    qr_result_payload,
+)
 from app.services.redaction import redact_value
 
 router = APIRouter(prefix="/api", tags=["documents"])
@@ -475,6 +479,17 @@ def document_meta(
         "stored": path.exists(),
         "duplicate_of_id": document.duplicate_of_id,
     }
+    if user.role == Role.admin.value:
+        payload["authenticity"] = (
+            authenticity_payload(document.authenticity)
+            if document.authenticity is not None
+            else None
+        )
+        payload["qr_result"] = (
+            qr_result_payload(document.qr_result)
+            if document.qr_result is not None
+            else None
+        )
     payload = redact_value(payload)
     if user.role != Role.admin.value:
         payload.pop("classification", None)

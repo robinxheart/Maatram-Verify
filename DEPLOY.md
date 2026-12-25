@@ -61,6 +61,8 @@ The first output is `SECRET_KEY`; the second is `FERNET_KEY`.
 | `CORS_ORIGINS` | yes | `https://your-app.vercel.app` |
 | `SEED_ON_START` | recommended | `true` on the first deploy |
 | `NOTIFICATION_PROVIDER` | optional | `console` (default) or `smtp_twilio` |
+| `QR_SIGNATURE_CERT_PATH` | optional | blank (disabled; status `Signature not verifiable offline`) |
+| `OFFICIAL_VERIFICATION_PROVIDER` | optional | `none` (default; no live integration) |
 
 Notifications are in-app by default and are always on. External channels are
 opt-in per user with a confirmed contact in their profile. All external
@@ -88,6 +90,34 @@ messages.
 
 Never put real credentials in the repository; set them in Render's environment
 or in your local `backend/.env`.
+
+### QR verification configuration
+
+| Variable | Required | Default | Purpose |
+|---|---|---|---|
+| `QR_SIGNATURE_CERT_PATH` | no | blank | Path to a PEM/DER X.509 certificate or public key for offline QR signature checks. Blank keeps `Signature not verifiable offline`; `Signature valid` appears only when this key verifies the signature. `AADHAAR_QR_CERT_PATH` is accepted as a legacy alias. |
+| `OFFICIAL_VERIFICATION_PROVIDER` | no | `none` | Selects an authorised official verification adapter. `none` uses the disabled default and never confirms anything. |
+
+No live official verification integration is included or enabled by default.
+Enabling it in a future deployment requires all of the following:
+
+1. An authorised provider relationship (for example a UIDAI AUA/KUA or an
+   equivalent approved verification service) with written permission to use its
+   API for this purpose.
+2. Provider credentials and endpoint supplied only through environment
+   variables (with blank safe defaults in `.env.example`); never commit real
+   credentials.
+3. A backend adapter implementing `OfficialVerificationAdapter` in
+   `app/services/official_verification.py` and registered with
+   `register_official_adapter`, plus consent, privacy, security and legal
+   review of the data sent to the provider.
+4. Tests proving the provider is not contacted when disabled, that no
+   confirmation is recorded without a successful provider response, and that
+   Aadhaar values remain masked and encrypted as required.
+
+Until such an adapter is installed and configured, QR checks remain offline and
+local: only deterministic parsing, per-field comparison with printed OCR values,
+and optional offline signature verification with the configured public key.
 
 Notes:
 

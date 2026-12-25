@@ -576,6 +576,158 @@ function RemoveDocument({
   );
 }
 
+function DocumentAuthenticityQrPanel({ document }: { document: DocumentRecord }) {
+  const authenticity = document.authenticity ?? null;
+  const qr = document.qr_result ?? null;
+  const duplicates = document.duplicates ?? [];
+  const reuse = document.reuse ?? [];
+  if (!authenticity && !qr && duplicates.length === 0 && reuse.length === 0) {
+    return null;
+  }
+
+  const indicators = Object.entries(authenticity?.indicators ?? {}).map(
+    ([key, indicator]) => ({
+      key,
+      name: indicator.name || key,
+      triggered: Boolean(indicator.triggered),
+      reliable: indicator.reliable !== false && !indicator.ignored,
+      explanation: indicator.explanation || "",
+    }),
+  );
+  const triggered = indicators.filter((indicator) => indicator.triggered && indicator.reliable);
+  const unreliable = indicators.filter((indicator) => !indicator.reliable);
+
+  return (
+    <div className="card mt-3">
+      <div className="card-head">
+        <h5 className="section-title text-[13px]">Authenticity and QR</h5>
+        {authenticity ? (
+          <span className="mono text-[10.5px] text-muted">
+            Score {authenticity.score} / 100 · {authenticity.band} band
+          </span>
+        ) : (
+          <span className="text-[10.5px] text-muted">No authenticity score stored</span>
+        )}
+      </div>
+      <div className="card-body grid gap-3">
+        {authenticity ? (
+          <div>
+            <p className="label">Triggered indicators</p>
+            {triggered.length > 0 ? (
+              <ul className="mt-1.5 grid gap-1.5">
+                {triggered.map((indicator) => (
+                  <li
+                    key={indicator.key}
+                    className="text-[11.5px] leading-relaxed text-ink-soft"
+                  >
+                    <span className="font-medium text-ink">{indicator.name}</span>
+                    {indicator.explanation ? ` — ${indicator.explanation}` : ""}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-1 text-[11.5px] text-muted">
+                No reliable indicator was triggered.
+              </p>
+            )}
+          </div>
+        ) : null}
+
+        {unreliable.length > 0 ? (
+          <div>
+            <p className="label">Unreliable indicators</p>
+            <ul className="mt-1.5 grid gap-1">
+              {unreliable.map((indicator) => (
+                <li
+                  key={indicator.key}
+                  className="text-[11.5px] leading-relaxed text-muted"
+                >
+                  <span className="font-medium text-ink-soft">{indicator.name}</span>
+                  {" — not reliable for this image"}
+                  {indicator.explanation ? ` · ${indicator.explanation}` : ""}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+
+        <div>
+          <p className="label">QR status</p>
+          <p className="mt-1 text-[11.5px] text-ink-soft">
+            {qr ? qr.status_text : "No QR result stored."}
+          </p>
+          {qr ? (
+            <p className="mono mt-0.5 text-[10.5px] text-muted">
+              {qr.detected ? "QR detected" : "No QR detected"}
+              {qr.qr_last4 ? ` · ending ${qr.qr_last4}` : ""} · signature:{" "}
+              {qr.signature_status_text}
+            </p>
+          ) : null}
+        </div>
+
+        {duplicates.length > 0 || reuse.length > 0 ? (
+          <div>
+            <p className="label">Cross-application matches</p>
+            <div className="mt-1.5 overflow-x-auto">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Match</th>
+                    <th scope="col">Other application</th>
+                    <th scope="col">Other document</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {duplicates.map((match, index) => (
+                    <tr key={`duplicate-${index}`}>
+                      <td>
+                        Duplicate ({match.match_type ?? "match"}
+                        {match.phash_distance !== undefined && match.phash_distance !== null
+                          ? `, distance ${match.phash_distance}`
+                          : ""}
+                        )
+                      </td>
+                      <td>
+                        {match.other_application_reference ?? "—"}
+                        {match.other_application_id !== undefined
+                          ? ` (#${match.other_application_id})`
+                          : ""}
+                      </td>
+                      <td className="mono">
+                        {match.other_document_id !== undefined
+                          ? `#${match.other_document_id}`
+                          : "—"}
+                      </td>
+                    </tr>
+                  ))}
+                  {reuse.map((match, index) => (
+                    <tr key={`reuse-${index}`}>
+                      <td>
+                        {(match.reuse_kind ?? "value").replaceAll("_", " ")} reused
+                      </td>
+                      <td>
+                        {match.other_application_reference ?? "—"}
+                        {match.other_application_id !== undefined
+                          ? ` (#${match.other_application_id})`
+                          : ""}
+                      </td>
+                      <td className="mono">
+                        {match.other_document_id !== undefined
+                          ? `#${match.other_document_id}`
+                          : "—"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 function FileRow({
   document,
   readOnly,
@@ -657,6 +809,7 @@ function FileRow({
           {readOnly ? null : <RemoveDocument document={document} onRemove={onRemove} />}
         </div>
       </div>
+      {showInternal ? <DocumentAuthenticityQrPanel document={document} /> : null}
     </li>
   );
 }
@@ -1240,6 +1393,9 @@ export function DocumentsPanel({
                         </>
                       )}
                     </div>
+                    {isAdmin ? (
+                      <DocumentAuthenticityQrPanel document={document} />
+                    ) : null}
                   </div>
                 ) : readOnly ? (
                   <p className="mt-2 text-[11.5px] text-muted">No file was attached.</p>
@@ -1321,6 +1477,7 @@ export function DocumentsPanel({
                         </>
                       )}
                     </div>
+                    {isAdmin ? <DocumentAuthenticityQrPanel document={photo} /> : null}
                   </div>
                 ) : readOnly ? (
                   <p className="mt-2 text-[11.5px] text-muted">No photograph was attached.</p>

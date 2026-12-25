@@ -21,6 +21,10 @@ SENSITIVE_VALUE_TOKENS: tuple[str, ...] = (
     "fraud",
     "engine",
     "meta",
+    "score",
+    "band",
+    "indicators",
+    "duplicate",
 )
 
 # Student run summaries additionally never expose similarity scores.

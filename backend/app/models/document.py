@@ -48,6 +48,12 @@ class Document(Base, TimestampMixin):
     aadhaar_record: Mapped["AadhaarRecord | None"] = relationship(
         back_populates="document", uselist=False, cascade="all, delete-orphan"
     )
+    authenticity: Mapped["DocumentAuthenticity | None"] = relationship(
+        back_populates="document", uselist=False, cascade="all, delete-orphan"
+    )
+    qr_result: Mapped["DocumentQrResult | None"] = relationship(
+        back_populates="document", uselist=False, cascade="all, delete-orphan"
+    )
 
     @property
     def masked_aadhaar(self) -> str | None:
@@ -142,3 +148,74 @@ class AadhaarRecord(Base, TimestampMixin):
     qr_last4: Mapped[str | None] = mapped_column(String(4), nullable=True)
 
     document: Mapped[Document] = relationship(back_populates="aadhaar_record")
+
+
+class DocumentQrResult(Base):
+    """Latest admin-only QR verification result for one document.
+
+    Only masked comparison values (last four digits, names, dates) and status
+    codes are stored. Raw QR payloads, signatures and certificates never are.
+    """
+
+    __tablename__ = "document_qr_results"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    document_id: Mapped[int] = mapped_column(
+        ForeignKey("documents.id", ondelete="CASCADE"), unique=True, index=True
+    )
+    application_id: Mapped[int] = mapped_column(
+        ForeignKey("applications.id", ondelete="CASCADE"), index=True
+    )
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    status_text: Mapped[str] = mapped_column(String(64), nullable=False)
+    detected: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    fields: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    qr_last4: Mapped[str | None] = mapped_column(String(4), nullable=True)
+    signature_status: Mapped[str] = mapped_column(String(32), nullable=False)
+    signature_status_text: Mapped[str] = mapped_column(String(64), nullable=False)
+    signature_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    official_status: Mapped[str] = mapped_column(String(32), nullable=False)
+    official_confirmed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    config_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    document: Mapped[Document] = relationship(back_populates="qr_result")
+
+
+class DocumentAuthenticity(Base):
+    """Latest computed advisory authenticity score for one document."""
+
+    __tablename__ = "document_authenticity"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    document_id: Mapped[int] = mapped_column(
+        ForeignKey("documents.id", ondelete="CASCADE"), unique=True, index=True
+    )
+    score: Mapped[int] = mapped_column(Integer, nullable=False)
+    band: Mapped[str] = mapped_column(String(12), nullable=False)
+    indicators: Mapped[dict] = mapped_column(JSON, nullable=False)
+    computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    config_version: Mapped[str] = mapped_column(String(64), nullable=False)
+
+    document: Mapped[Document] = relationship(back_populates="authenticity")
+
+
+class DocumentReuseHash(Base):
+    """Keyed HMAC fingerprints used for cross-application reuse checks.
+
+    Only the HMAC digest is stored; the source Aadhaar or register number is
+    never persisted in this table.
+    """
+
+    __tablename__ = "document_reuse_hashes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    document_id: Mapped[int] = mapped_column(
+        ForeignKey("documents.id", ondelete="CASCADE"), index=True
+    )
+    application_id: Mapped[int] = mapped_column(
+        ForeignKey("applications.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str] = mapped_column(String(24), nullable=False)
+    value_hmac: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

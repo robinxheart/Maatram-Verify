@@ -22,7 +22,11 @@ def main() -> None:
     dataset = load_dataset() if keep else generate_dataset(force=True)
     if dataset is None:
         dataset = generate_dataset(force=True)
-    print(f"{dataset['dataset']}: {len(dataset['cases'])} mark sheets, {len(dataset['photos'])} photo fixtures")
+    print(
+        f"{dataset['dataset']}: {len(dataset['cases'])} mark sheets, "
+        f"{len(dataset['photos'])} photo fixtures, "
+        f"{len(dataset.get('authenticity', []))} authenticity samples"
+    )
     print(f"root: {Path(__file__).resolve().parents[1] / 'synthetic'}")
 
 

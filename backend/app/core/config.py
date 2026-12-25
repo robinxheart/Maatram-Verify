@@ -47,6 +47,17 @@ class Settings(BaseSettings):
     login_rate_limit: int = 8
     login_rate_window_seconds: int = 300
 
+    # QR verification. Offline signature verification stays disabled until a
+    # certificate/public-key path is configured; official verification has no
+    # live integration and defaults to the disabled adapter.
+    qr_signature_cert_path: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices(
+            "QR_SIGNATURE_CERT_PATH", "AADHAAR_QR_CERT_PATH"
+        ),
+    )
+    official_verification_provider: str = "none"
+
     # Notifications. Console is the safe default: external delivery is skipped
     # until the live provider is selected in production and credentials exist.
     notification_provider: str = "console"

@@ -13,7 +13,7 @@ from app.ocr.engine import get_engine
 from app.ocr.fields import extract_fields
 from app.ocr.render import render_document
 from app.ocr.types import Extraction, OcrUnavailable
-from app.validators.aadhaar import decode_qr, redact_text
+from app.validators.aadhaar import decode_qr, decode_qr_result, redact_text
 
 
 def _mark_sheet(pages, classification) -> Extraction:
@@ -28,12 +28,17 @@ def _dispatch(kind: str, pages, images, classification) -> Extraction:
     if kind.startswith("marksheet"):
         return _mark_sheet(pages, classification)
     if kind == "aadhaar":
-        payloads: list[str] = []
+        qr: dict = {"payloads": [], "detected": False}
         try:
-            payloads = decode_qr(images)
+            qr = decode_qr_result(images)
         except Exception:  # noqa: BLE001 - a camera photo may defeat the decoder
-            payloads = []
-        result = extract_aadhaar(pages, raw_text, payloads)
+            qr = {"payloads": [], "detected": False}
+        result = extract_aadhaar(
+            pages,
+            raw_text,
+            qr.get("payloads") or [],
+            qr_detected=bool(qr.get("detected")),
+        )
         result.classification = classification
         return result
     if kind == "income_certificate":

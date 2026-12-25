@@ -529,8 +529,24 @@ def _education_marks_block(application, styles):
     return table
 
 
-def _marks_block(application, run, styles):
-    findings = [finding for finding in run.findings if finding.category == "mark"]
+def _is_admin_only(finding) -> bool:
+    meta = getattr(finding, "meta", None)
+    return isinstance(meta, dict) and bool(meta.get("admin_only"))
+
+
+def _report_findings(run, *, include_admin: bool = True) -> list:
+    findings = list(run.findings or [])
+    if include_admin:
+        return findings
+    return [finding for finding in findings if not _is_admin_only(finding)]
+
+
+def _marks_block(application, run, styles, *, include_admin: bool = True):
+    findings = [
+        finding
+        for finding in _report_findings(run, include_admin=include_admin)
+        if finding.category == "mark"
+    ]
     if not findings:
         return [Spacer(1, 8), _p("No mark comparison was recorded for this run.", styles["body"])]
 
@@ -560,8 +576,12 @@ def _marks_block(application, run, styles):
     return [table]
 
 
-def _identity_checks_block(run, styles):
-    findings = [finding for finding in run.findings if finding.category == "identity"]
+def _identity_checks_block(run, styles, *, include_admin: bool = True):
+    findings = [
+        finding
+        for finding in _report_findings(run, include_admin=include_admin)
+        if finding.category == "identity"
+    ]
     if not findings:
         return []
     rows = [
@@ -596,8 +616,12 @@ def _identity_checks_block(run, styles):
     return [table]
 
 
-def _photo_block(run, styles):
-    findings = [finding for finding in run.findings if finding.category == "photo"]
+def _photo_block(run, styles, *, include_admin: bool = True):
+    findings = [
+        finding
+        for finding in _report_findings(run, include_admin=include_admin)
+        if finding.category == "photo"
+    ]
     if not findings:
         return [_p("No photograph checks were recorded for this run.", styles["body"])]
     rows = [
@@ -624,9 +648,13 @@ def _photo_block(run, styles):
     return [table]
 
 
-def _other_findings(run, styles):
+def _other_findings(run, styles, *, include_admin: bool = True):
     known = {"mark", "identity", "photo", "consistency"}
-    findings = [finding for finding in run.findings if finding.category not in known]
+    findings = [
+        finding
+        for finding in _report_findings(run, include_admin=include_admin)
+        if finding.category not in known
+    ]
     if not findings:
         return None
     rows = [
@@ -785,7 +813,7 @@ def _validation_table(findings, styles) -> Table:
     return table
 
 
-def _document_sections(run, styles) -> list:
+def _document_sections(run, styles, *, include_admin: bool = True) -> list:
     documents = _document_summaries(run)
     if not documents:
         return []
@@ -815,7 +843,7 @@ def _document_sections(run, styles) -> list:
         ids = {item.get("id") for item in items}
         findings = [
             finding
-            for finding in run.findings
+            for finding in _report_findings(run, include_admin=include_admin)
             if (finding.meta or {}).get("document_id") in ids
         ]
         if findings:
@@ -826,9 +854,11 @@ def _document_sections(run, styles) -> list:
     return story
 
 
-def _consistency_block(run, styles) -> list:
+def _consistency_block(run, styles, *, include_admin: bool = True) -> list:
     findings = [
-        finding for finding in run.findings if finding.category == "consistency"
+        finding
+        for finding in _report_findings(run, include_admin=include_admin)
+        if finding.category == "consistency"
     ]
     if not findings:
         return []
@@ -901,6 +931,218 @@ def _section(title: str, styles, min_height: float = 118) -> list:
     ]
 
 
+def _document_label(application, document_id) -> str:
+    document = next(
+        (
+            item
+            for item in (getattr(application, "documents", None) or [])
+            if getattr(item, "id", None) == document_id
+        ),
+        None,
+    )
+    if document is None:
+        return f"Document #{document_id}"
+    label = getattr(document, "kind_label", None) or getattr(
+        document, "kind", "Document"
+    )
+    filename = getattr(document, "original_filename", "")
+    return f"{label} (#{document_id})" + (f" · {filename}" if filename else "")
+
+
+def _authenticity_summary_block(
+    application, run, styles, *, include_admin: bool = True
+) -> list:
+    if not include_admin:
+        return []
+    summary = run.summary if isinstance(run.summary, dict) else {}
+    authenticity = summary.get("authenticity")
+    if not isinstance(authenticity, dict):
+        return []
+
+    documents = [
+        item
+        for item in (authenticity.get("documents") or [])
+        if isinstance(item, dict)
+    ]
+    duplicates = [
+        item
+        for item in (authenticity.get("duplicates") or [])
+        if isinstance(item, dict)
+    ]
+    reuse = [
+        item
+        for item in (authenticity.get("reuse") or [])
+        if isinstance(item, dict)
+    ]
+    persisted = {
+        getattr(document, "id", None): document
+        for document in (getattr(application, "documents", None) or [])
+    }
+
+    def relation(document, name: str):
+        if document is None:
+            return None
+        try:
+            return getattr(document, name, None)
+        except Exception:  # noqa: BLE001 - report must render from stored summary
+            return None
+
+    story: list = _section("Authenticity summary", styles, min_height=150)
+    story.append(
+        _p(
+            "Admin-only advisory analysis. Scores and bands never reject an "
+            "application automatically.",
+            styles["small"],
+        )
+    )
+    story.append(Spacer(1, 5))
+
+    if documents:
+        rows = [
+            [
+                _p("Document", styles["th"]),
+                _p("Score and band", styles["th"]),
+                _p("Triggered indicators", styles["th"]),
+                _p("QR status", styles["th"]),
+            ]
+        ]
+        for item in documents:
+            document_id = item.get("document_id")
+            label = _document_label(application, document_id)
+            if str(item.get("status") or "") == "analysis unavailable":
+                score_text = "Analysis unavailable"
+            elif item.get("band") is not None:
+                score_text = f"{item.get('score', '—')} / 100 · {str(item.get('band')).title()}"
+            else:
+                score_text = str(item.get("status") or "—")
+
+            persisted_doc = persisted.get(document_id)
+            auth_row = relation(persisted_doc, "authenticity")
+            indicators_text = "—"
+            if auth_row is not None and isinstance(auth_row.indicators, dict):
+                triggered = sorted(
+                    str(name)
+                    for name, value in auth_row.indicators.items()
+                    if isinstance(value, dict)
+                    and value.get("triggered")
+                    and value.get("reliable", False)
+                    and not value.get("ignored")
+                )
+                unreliable = sorted(
+                    str(name)
+                    for name, value in auth_row.indicators.items()
+                    if isinstance(value, dict)
+                    and (value.get("reliable") is False or value.get("ignored"))
+                )
+                parts = []
+                if triggered:
+                    parts.append("Triggered: " + ", ".join(triggered))
+                elif not unreliable:
+                    parts.append("No indicators triggered")
+                if unreliable:
+                    parts.append("Not reliable: " + ", ".join(unreliable))
+                indicators_text = "; ".join(parts) or "—"
+
+            qr_row = relation(persisted_doc, "qr_result")
+            qr_text = qr_row.status_text if qr_row is not None else "—"
+            rows.append(
+                [
+                    _p(label, styles["td_bold"]),
+                    _p(score_text, styles["td"]),
+                    _p(indicators_text, styles["td"]),
+                    _p(qr_text, styles["td"]),
+                ]
+            )
+        table = Table(rows, colWidths=[148, 74, 155, 126], repeatRows=1)
+        table.setStyle(_table_style())
+        story.append(table)
+        story.append(Spacer(1, 8))
+    else:
+        story.append(_p("No document authenticity results were stored.", styles["body"]))
+
+    if duplicates:
+        story.append(_p("Cross-application duplicates", styles["label"]))
+        story.append(Spacer(1, 3))
+        rows = [
+            [
+                _p("Document", styles["th"]),
+                _p("Match", styles["th"]),
+                _p("Other application", styles["th"]),
+                _p("Other document", styles["th"]),
+            ]
+        ]
+        for record in duplicates:
+            match = str(record.get("match_type") or "match")
+            if record.get("phash_distance") is not None:
+                match = f"{match} (distance {record.get('phash_distance')})"
+            rows.append(
+                [
+                    _p(_document_label(application, record.get("document_id")), styles["td"]),
+                    _p(match, styles["td"]),
+                    _p(
+                        f"{record.get('other_application_reference') or '—'} "
+                        f"(#{record.get('other_application_id', '—')})",
+                        styles["td"],
+                    ),
+                    _p(f"#{record.get('other_document_id', '—')}", styles["td"]),
+                ]
+            )
+        table = Table(rows, colWidths=[184, 78, 140, 101], repeatRows=1)
+        table.setStyle(_table_style())
+        story.append(table)
+        story.append(Spacer(1, 8))
+
+    if reuse:
+        story.append(_p("Reused values across applications", styles["label"]))
+        story.append(Spacer(1, 3))
+        rows = [
+            [
+                _p("Document", styles["th"]),
+                _p("Value", styles["th"]),
+                _p("Other application", styles["th"]),
+                _p("Other document", styles["th"]),
+            ]
+        ]
+        for record in reuse:
+            kind = str(record.get("reuse_kind") or "value").replace("_", " ")
+            value_label = (
+                "Aadhaar number" if kind == "aadhaar" else kind.title()
+            )
+            rows.append(
+                [
+                    _p(_document_label(application, record.get("document_id")), styles["td"]),
+                    _p(value_label, styles["td"]),
+                    _p(
+                        f"{record.get('other_application_reference') or '—'} "
+                        f"(#{record.get('other_application_id', '—')})",
+                        styles["td"],
+                    ),
+                    _p(f"#{record.get('other_document_id', '—')}", styles["td"]),
+                ]
+            )
+        table = Table(rows, colWidths=[184, 78, 140, 101], repeatRows=1)
+        table.setStyle(_table_style())
+        story.append(table)
+        story.append(Spacer(1, 8))
+
+    if not duplicates and not reuse:
+        story.append(
+            _p(
+                "No cross-application duplicate files or reused values were found.",
+                styles["small"],
+            )
+        )
+    story.append(
+        _p(
+            f"Status: {authenticity.get('status') or '—'} · "
+            f"Config {authenticity.get('config_version') or '—'}",
+            styles["small"],
+        )
+    )
+    story.append(Spacer(1, 15))
+    return story
+
+
 def _footer(canvas: canvas.Canvas) -> None:
     canvas.saveState()
     canvas.setFillColor(PAPER)
@@ -919,7 +1161,9 @@ def _footer(canvas: canvas.Canvas) -> None:
     canvas.restoreState()
 
 
-def build_validation_report(application, run) -> bytes:
+def build_validation_report(
+    application, run, *, include_admin: bool = True
+) -> bytes:
     """Render a complete A4 report for one completed validation run."""
 
     if run is None:
@@ -984,27 +1228,30 @@ def build_validation_report(application, run) -> bytes:
         ),
         Spacer(1, 6),
     ]
-    story += _marks_block(application, run, styles)
+    story += _marks_block(application, run, styles, include_admin=include_admin)
     story += [Spacer(1, 15)]
-    story += _document_sections(run, styles)
+    story += _document_sections(run, styles, include_admin=include_admin)
+    story += _authenticity_summary_block(
+        application, run, styles, include_admin=include_admin
+    )
     story += _section("Identity checks", styles)
-    identity = _identity_checks_block(run, styles)
+    identity = _identity_checks_block(run, styles, include_admin=include_admin)
     story += identity if identity else [_p("No identity checks were recorded.", styles["body"])]
     story += [Spacer(1, 15)]
     matrix = _identity_matrix_block(run, styles)
     if matrix:
         story += matrix
-    story += _consistency_block(run, styles)
+    story += _consistency_block(run, styles, include_admin=include_admin)
     story += _section("Documents on file", styles)
     story += _documents_block(application, styles)
-    other = _other_findings(run, styles)
+    other = _other_findings(run, styles, include_admin=include_admin)
     if other is not None:
         story += [Spacer(1, 15)]
         story += _section("Completeness, duplicates and format", styles)
         story += [other]
     story += [Spacer(1, 15)]
     story += _section("Photograph", styles, min_height=330)
-    story += _photo_block(run, styles)
+    story += _photo_block(run, styles, include_admin=include_admin)
     story += [
         Spacer(1, 16),
         HRFlowable(width="100%", thickness=0.55, color=LINE, spaceBefore=0, spaceAfter=8),

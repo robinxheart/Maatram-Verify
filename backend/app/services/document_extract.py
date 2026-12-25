@@ -9,8 +9,14 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.models.document import Document, ExtractedMark
+from app.models.document import (
+    Document,
+    DocumentAuthenticity,
+    DocumentQrResult,
+    ExtractedMark,
+)
 from app.validators.aadhaar import redact_text
+from app.validators.qr import safe_qr_fields
 
 # Attribute/value keys that are internal or reveal verification machinery.
 SENSITIVE_VALUE_TOKENS: tuple[str, ...] = (
@@ -22,6 +28,10 @@ SENSITIVE_VALUE_TOKENS: tuple[str, ...] = (
     "fraud",
     "engine",
     "meta",
+    "score",
+    "band",
+    "indicators",
+    "duplicate",
 )
 
 
@@ -66,6 +76,35 @@ def _extraction_values(document: Document) -> dict[str, Any]:
 
     cleaned = _clean_value(raw)
     return cleaned if isinstance(cleaned, dict) else {}
+
+
+def qr_result_payload(row: DocumentQrResult) -> dict[str, Any]:
+    fields = row.fields if isinstance(row.fields, dict) else {}
+    return {
+        "status": row.status,
+        "status_text": row.status_text,
+        "detected": bool(row.detected),
+        "fields": safe_qr_fields(fields),
+        "qr_last4": row.qr_last4,
+        "signature_status": row.signature_status,
+        "signature_status_text": row.signature_status_text,
+        "signature_verified": bool(row.signature_verified),
+        "official_status": row.official_status,
+        "official_confirmed": bool(row.official_confirmed),
+        "config_version": row.config_version,
+        "checked_at": row.checked_at.isoformat() if row.checked_at else None,
+    }
+
+
+def authenticity_payload(row: DocumentAuthenticity) -> dict[str, Any]:
+    indicators = row.indicators if isinstance(row.indicators, dict) else {}
+    return {
+        "score": int(row.score),
+        "band": row.band,
+        "indicators": indicators,
+        "config_version": row.config_version,
+        "computed_at": row.computed_at.isoformat() if row.computed_at else None,
+    }
 
 
 def _mark_payload(mark: ExtractedMark, *, include_internal: bool) -> dict[str, Any]:
@@ -123,6 +162,12 @@ def build_extracted_payload(
                 "warnings": _clean_value(warnings)
                 if isinstance(warnings, list)
                 else [],
+                "qr_result": qr_result_payload(document.qr_result)
+                if document.qr_result is not None
+                else None,
+                "authenticity": authenticity_payload(document.authenticity)
+                if document.authenticity is not None
+                else None,
             }
         )
     return payload

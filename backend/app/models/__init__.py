@@ -4,7 +4,15 @@ from app.models.access_log import DocumentAccessLog
 from app.models.accuracy import AccuracyRun
 from app.models.application import Application, EducationRecord, EnteredMark
 from app.models.base import Base
-from app.models.document import AadhaarRecord, Document, ExtractedMark, OcrResult
+from app.models.document import (
+    AadhaarRecord,
+    Document,
+    DocumentAuthenticity,
+    DocumentQrResult,
+    DocumentReuseHash,
+    ExtractedMark,
+    OcrResult,
+)
 from app.models.notification import (
     Notification,
     NotificationOutbox,
@@ -23,6 +31,9 @@ __all__ = [
     "Base",
     "Document",
     "DocumentAccessLog",
+    "DocumentAuthenticity",
+    "DocumentQrResult",
+    "DocumentReuseHash",
     "EducationRecord",
     "EnteredMark",
     "ExtractedMark",

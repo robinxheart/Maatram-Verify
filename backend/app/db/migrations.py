@@ -192,6 +192,70 @@ MIGRATIONS: tuple[Migration, ...] = (
             "CREATE UNIQUE INDEX IF NOT EXISTS ix_user_notification_preferences_user_id ON user_notification_preferences (user_id)",
         ),
     ),
+    Migration(
+        version="0005_document_authenticity",
+        name="create document_authenticity and document_reuse_hashes tables",
+        statements=(
+            """
+            CREATE TABLE IF NOT EXISTS document_authenticity (
+                id INTEGER NOT NULL PRIMARY KEY,
+                document_id INTEGER NOT NULL,
+                score INTEGER NOT NULL,
+                band VARCHAR(12) NOT NULL,
+                indicators JSON NOT NULL,
+                computed_at DATETIME NOT NULL,
+                config_version VARCHAR(64) NOT NULL,
+                FOREIGN KEY(document_id) REFERENCES documents (id) ON DELETE CASCADE
+            )
+            """,
+            "CREATE UNIQUE INDEX IF NOT EXISTS ix_document_authenticity_document_id ON document_authenticity (document_id)",
+            "CREATE INDEX IF NOT EXISTS ix_document_authenticity_band ON document_authenticity (band)",
+            """
+            CREATE TABLE IF NOT EXISTS document_reuse_hashes (
+                id INTEGER NOT NULL PRIMARY KEY,
+                document_id INTEGER NOT NULL,
+                application_id INTEGER NOT NULL,
+                kind VARCHAR(24) NOT NULL,
+                value_hmac VARCHAR(64) NOT NULL,
+                computed_at DATETIME NOT NULL,
+                FOREIGN KEY(document_id) REFERENCES documents (id) ON DELETE CASCADE,
+                FOREIGN KEY(application_id) REFERENCES applications (id) ON DELETE CASCADE
+            )
+            """,
+            "CREATE UNIQUE INDEX IF NOT EXISTS ix_document_reuse_hashes_document_kind ON document_reuse_hashes (document_id, kind)",
+            "CREATE INDEX IF NOT EXISTS ix_document_reuse_hashes_value_hmac ON document_reuse_hashes (value_hmac)",
+            "CREATE INDEX IF NOT EXISTS ix_document_reuse_hashes_application_id ON document_reuse_hashes (application_id)",
+        ),
+    ),
+    Migration(
+        version="0006_document_qr_results",
+        name="create document_qr_results table",
+        statements=(
+            """
+            CREATE TABLE IF NOT EXISTS document_qr_results (
+                id INTEGER NOT NULL PRIMARY KEY,
+                document_id INTEGER NOT NULL,
+                application_id INTEGER NOT NULL,
+                status VARCHAR(20) NOT NULL,
+                status_text VARCHAR(64) NOT NULL,
+                detected BOOLEAN NOT NULL DEFAULT 0,
+                fields JSON NOT NULL,
+                qr_last4 VARCHAR(4),
+                signature_status VARCHAR(32) NOT NULL,
+                signature_status_text VARCHAR(64) NOT NULL,
+                signature_verified BOOLEAN NOT NULL DEFAULT 0,
+                official_status VARCHAR(32) NOT NULL,
+                official_confirmed BOOLEAN NOT NULL DEFAULT 0,
+                config_version VARCHAR(64) NOT NULL,
+                checked_at DATETIME NOT NULL,
+                FOREIGN KEY(document_id) REFERENCES documents (id) ON DELETE CASCADE,
+                FOREIGN KEY(application_id) REFERENCES applications (id) ON DELETE CASCADE
+            )
+            """,
+            "CREATE UNIQUE INDEX IF NOT EXISTS ix_document_qr_results_document_id ON document_qr_results (document_id)",
+            "CREATE INDEX IF NOT EXISTS ix_document_qr_results_application_id ON document_qr_results (application_id)",
+        ),
+    ),
 )
 
 

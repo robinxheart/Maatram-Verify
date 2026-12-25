@@ -14,7 +14,14 @@ from app.core.config import rules
 from app.core.security import encrypt_text
 from app.models.application import Application, EducationRecord
 from app.models.base import utcnow
-from app.models.document import AadhaarRecord, Document, ExtractedMark, OcrResult
+from app.models.document import (
+    AadhaarRecord,
+    Document,
+    DocumentAuthenticity,
+    DocumentQrResult,
+    ExtractedMark,
+    OcrResult,
+)
 from app.models.enums import (
     CanonicalStatus,
     DocumentKind,
@@ -29,6 +36,7 @@ from app.models.validation import Finding, ValidationRun
 from app.ocr.extract import extract_document
 from app.ocr.types import OcrUnavailable, SubjectRow
 from app.services.audit import write_audit
+from app.services import authenticity as authenticity_service
 from app.services.comparison import Check, EnteredMarkValue, compare_marks, comparison_confidence
 from app.services.consistency import (
     SourceRecord,
@@ -38,10 +46,23 @@ from app.services.consistency import (
 )
 from app.services.subjects import clean, normalize_subject
 from app.services.notifications import notify, notify_status_change
-from app.services.status import change_status
+from app.services.status import DEFAULT_PUBLIC_REASONS, change_status
 from app.services.storage import read_document_bytes
-from app.validators.aadhaar import dob_comparison, mask_number, verhoeff_valid
+from app.validators.aadhaar import (
+    QR_SIGNATURE_STATUS_TEXTS,
+    QR_STATUS_MATCH,
+    QR_STATUS_MISMATCH,
+    QR_STATUS_NO_QR,
+    SIGNATURE_STATUS_NOT_VERIFIABLE,
+    SIGNATURE_STATUS_VALID,
+    dob_comparison,
+    mask_last4,
+    mask_number,
+    status_text_for,
+    verhoeff_valid,
+)
 from app.validators.photo import PhotoAnalysis, PhotoUnreadable, analyze_photo
+from app.validators.qr import safe_qr_fields
 
 logger = logging.getLogger("maatram.validation")
 
@@ -789,6 +810,66 @@ def _store_aadhaar(
     record.qr_last4 = extraction.sensitive.get("qr_last4")
 
 
+def _store_qr_result(
+    db: Session,
+    document: Document,
+    application: Application,
+    extraction,
+) -> None:
+    """Persist the sanitised admin-only QR verification result."""
+
+    qr_result = getattr(extraction, "qr_result", None)
+    if not isinstance(qr_result, dict):
+        return
+    row = document.qr_result
+    if row is None:
+        row = DocumentQrResult(
+            document_id=document.id,
+            application_id=application.id,
+        )
+        db.add(row)
+        document.qr_result = row
+    status = str(qr_result.get("status") or "not_detected")
+    status_text = qr_result.get("status_text")
+    if status_text not in QR_SIGNATURE_STATUS_TEXTS or status_text != status_text_for(status):
+        status_text = status_text_for(status)
+    signature_status = str(qr_result.get("signature_status") or "not_verifiable")
+    signature_verified = qr_result.get("signature_verified") is True
+    signature_text = qr_result.get("signature_status_text")
+    allowed_signatures = (SIGNATURE_STATUS_NOT_VERIFIABLE, SIGNATURE_STATUS_VALID)
+    if signature_text not in allowed_signatures:
+        signature_text = (
+            SIGNATURE_STATUS_VALID
+            if signature_verified
+            else SIGNATURE_STATUS_NOT_VERIFIABLE
+        )
+    if signature_verified:
+        signature_text = SIGNATURE_STATUS_VALID
+        signature_status = "valid"
+    last4 = qr_result.get("last4")
+    last4_value = str(last4) if last4 is not None else ""
+    if not re.fullmatch(r"\d{4}", last4_value):
+        last4_value = ""
+    official_status = str(qr_result.get("official_status") or "not_configured")
+    row.status = status
+    row.status_text = status_text
+    row.detected = bool(qr_result.get("detected"))
+    row.fields = safe_qr_fields(qr_result.get("fields") or {})
+    row.qr_last4 = last4_value or None
+    row.signature_status = signature_status
+    row.signature_status_text = signature_text
+    row.signature_verified = signature_verified
+    row.official_status = official_status
+    row.official_confirmed = bool(
+        qr_result.get("official_confirmed") is True
+        and official_status == "confirmed"
+    )
+    row.config_version = str(
+        rules()["aadhaar"]["qr"].get("config_version") or "3c-2026-12"
+    )
+    row.checked_at = utcnow()
+
+
 def _required_field_checks(document: Document, extraction) -> list[Check]:
     config = rules()["documents"]["kinds"].get(document.kind, {})
     if not config.get("generic_required", True):
@@ -1157,6 +1238,10 @@ def _aadhaar_checks(
         )
 
     qr_status = extraction.attributes.get("qr_status") or "not_detected"
+    qr_result = getattr(extraction, "qr_result", None)
+    qr_result = qr_result if isinstance(qr_result, dict) else {}
+    if qr_result.get("status"):
+        qr_status = str(qr_result["status"])
     if qr_status == "match":
         checks.append(
             Check(
@@ -1165,7 +1250,7 @@ def _aadhaar_checks(
                 result=Result.pass_.value,
                 severity=Severity.info.value,
                 uploaded_value=extraction.attributes.get("qr_last4"),
-                detail="The QR payload matches the printed Aadhaar number.",
+                detail=QR_STATUS_MATCH,
                 meta=meta,
             )
         )
@@ -1177,7 +1262,7 @@ def _aadhaar_checks(
                 result=Result.fail.value,
                 severity=Severity.critical.value,
                 uploaded_value=extraction.attributes.get("qr_last4"),
-                detail="The QR payload does not match the printed Aadhaar number.",
+                detail=QR_STATUS_MISMATCH,
                 meta={
                     **meta,
                     "clause": "the Aadhaar QR code does not match the printed number",
@@ -1194,7 +1279,7 @@ def _aadhaar_checks(
                 severity=(
                     Severity.critical.value if required else Severity.warning.value
                 ),
-                detail="A QR code was found but its payload could not be read.",
+                detail=QR_STATUS_NO_QR,
                 meta=meta,
             )
         )
@@ -1208,10 +1293,66 @@ def _aadhaar_checks(
                 severity=(
                     Severity.critical.value if required else Severity.warning.value
                 ),
-                detail="No readable QR code was found; the printed number was still checked.",
+                detail=QR_STATUS_NO_QR,
                 meta=meta,
             )
         )
+
+    qr_status_text = qr_result.get("status_text")
+    if (
+        qr_status_text not in QR_SIGNATURE_STATUS_TEXTS
+        or qr_status_text != status_text_for(qr_status)
+    ):
+        qr_status_text = status_text_for(qr_status)
+    qr_signature_text = qr_result.get("signature_status_text")
+    if qr_signature_text not in (
+        SIGNATURE_STATUS_NOT_VERIFIABLE,
+        SIGNATURE_STATUS_VALID,
+    ):
+        qr_signature_text = SIGNATURE_STATUS_NOT_VERIFIABLE
+    qr_signature_verified = bool(qr_result.get("signature_verified") is True)
+    if qr_signature_verified:
+        qr_signature_text = SIGNATURE_STATUS_VALID
+    qr_last4 = qr_result.get("last4") or extraction.attributes.get("qr_last4")
+    admin_qr = {
+        "status": qr_status,
+        "status_text": qr_status_text,
+        "detected": bool(qr_result.get("detected")),
+        "fields": safe_qr_fields(qr_result.get("fields") or {}),
+        "signature_status": str(
+            qr_result.get("signature_status")
+            or ("valid" if qr_signature_verified else "not_verifiable")
+        ),
+        "signature_status_text": qr_signature_text,
+        "signature_verified": qr_signature_verified,
+        "official_status": str(qr_result.get("official_status") or "not_configured"),
+        "official_confirmed": bool(qr_result.get("official_confirmed") is True),
+        "config_version": str(
+            qr_result.get("config_version")
+            or rules()["aadhaar"]["qr"].get("config_version")
+        ),
+    }
+    if qr_status == "match":
+        qr_admin_result = Result.pass_.value
+    elif qr_status == "mismatch":
+        qr_admin_result = Result.fail.value
+    else:
+        qr_admin_result = Result.pending.value
+    checks.append(
+        Check(
+            category="document",
+            field="QR verification",
+            result=qr_admin_result,
+            severity=Severity.info.value,
+            uploaded_value=mask_last4(str(qr_last4)) if qr_last4 else None,
+            detail=qr_status_text,
+            meta={
+                **meta,
+                "admin_only": True,
+                "qr_result": admin_qr,
+            },
+        )
+    )
     return checks
 
 
@@ -1232,6 +1373,142 @@ def _supporting_checks(
     return []
 
 
+def _review_triggers(
+    db: Session,
+    application: Application,
+    run: ValidationRun,
+    checks: list[Check],
+) -> dict[str, Any]:
+    """Collect deterministic Phase 3D triggers for an admin review.
+
+    High authenticity bands, QR mismatches and cross-application duplicate or
+    reuse findings route to ``PENDING ADMIN REVIEW``. None of these triggers
+    may ever reject an application on their own.
+    """
+
+    summary = run.summary if isinstance(run.summary, dict) else {}
+    authenticity = summary.get("authenticity")
+    authenticity = authenticity if isinstance(authenticity, dict) else {}
+
+    high_documents = [
+        document
+        for document in (authenticity.get("documents") or [])
+        if isinstance(document, dict)
+        and str(document.get("band") or "").lower() == "high"
+    ]
+    if not high_documents and not authenticity.get("documents"):
+        try:
+            persisted_high = db.execute(
+                select(
+                    DocumentAuthenticity.document_id,
+                    DocumentAuthenticity.score,
+                )
+                .join(Document, Document.id == DocumentAuthenticity.document_id)
+                .where(
+                    Document.application_id == application.id,
+                    DocumentAuthenticity.band == "high",
+                )
+                .order_by(DocumentAuthenticity.document_id)
+            ).all()
+        except Exception:  # noqa: BLE001 - trigger detection must stay fail safe
+            persisted_high = []
+        high_documents = [
+            {
+                "document_id": document_id,
+                "kind": None,
+                "status": "completed",
+                "score": score,
+                "band": "high",
+            }
+            for document_id, score in persisted_high
+        ]
+
+    duplicates = [
+        record
+        for record in (authenticity.get("duplicates") or [])
+        if isinstance(record, dict)
+    ]
+    reuse = [
+        record
+        for record in (authenticity.get("reuse") or [])
+        if isinstance(record, dict)
+    ]
+
+    qr_mismatch = False
+    check_duplicates = False
+    check_reuse = False
+    for check in checks:
+        meta = check.meta if isinstance(check.meta, dict) else {}
+        qr_result = meta.get("qr_result")
+        if (
+            isinstance(qr_result, dict) and qr_result.get("status") == "mismatch"
+        ) or (check.field == "QR code" and check.detail == QR_STATUS_MISMATCH):
+            qr_mismatch = True
+        if check.category != "duplicate":
+            continue
+        field = str(check.field or "")
+        if field == "Duplicate across applications":
+            check_duplicates = True
+        elif "reused across applications" in field.lower():
+            check_reuse = True
+        elif meta.get("other_application_id") is not None:
+            if meta.get("reuse_kind"):
+                check_reuse = True
+            else:
+                check_duplicates = True
+
+    if not qr_mismatch:
+        try:
+            mismatch = db.scalar(
+                select(DocumentQrResult.id)
+                .join(Document, Document.id == DocumentQrResult.document_id)
+                .where(
+                    DocumentQrResult.application_id == application.id,
+                    DocumentQrResult.status == "mismatch",
+                )
+            )
+        except Exception:  # noqa: BLE001 - trigger detection must stay fail safe
+            mismatch = None
+        if mismatch is not None:
+            qr_mismatch = True
+
+    reasons: list[str] = []
+    for document in high_documents:
+        score = document.get("score")
+        document_id = document.get("document_id")
+        reasons.append(
+            f"Authenticity band is High for document #{document_id}"
+            + (f" (score {score})." if score is not None else ".")
+        )
+    if qr_mismatch:
+        reasons.append(f"QR code: {QR_STATUS_MISMATCH}.")
+    for record in duplicates:
+        reference = record.get("other_application_reference") or "another application"
+        reasons.append(
+            f"Document #{record.get('document_id')} duplicates a file in "
+            f"application {reference}."
+        )
+    if check_duplicates and not duplicates:
+        reasons.append("A document duplicates a file uploaded in another application.")
+    for record in reuse:
+        kind = str(record.get("reuse_kind") or "value").replace("_", " ")
+        reference = record.get("other_application_reference") or "another application"
+        reasons.append(
+            f"{kind.capitalize()} on document #{record.get('document_id')} is "
+            f"reused in application {reference}."
+        )
+    if check_reuse and not reuse:
+        reasons.append("A document value is reused across applications.")
+
+    return {
+        "high_band": bool(high_documents),
+        "qr_mismatch": qr_mismatch,
+        "duplicate": bool(duplicates or check_duplicates),
+        "reuse": bool(reuse or check_reuse),
+        "reasons": list(dict.fromkeys(reasons)),
+    }
+
+
 def _sync_review(
     db: Session,
     application: Application,
@@ -1242,6 +1519,11 @@ def _sync_review(
     critical = [check for check in checks if check.severity == Severity.critical.value]
     warnings = [check for check in checks if check.severity == Severity.warning.value]
     passed = not critical and not warnings
+    triggers = _review_triggers(db, application, run, checks)
+    triggered = any(
+        triggers[key]
+        for key in ("high_band", "qr_mismatch", "duplicate", "reuse")
+    )
     existing = application.review_item
     if existing is None:
         existing = db.scalar(
@@ -1249,7 +1531,7 @@ def _sync_review(
         )
     now = utcnow()
 
-    if passed:
+    if passed and not triggered:
         status_entry = change_status(
             application,
             CanonicalStatus.verified,
@@ -1267,6 +1549,53 @@ def _sync_review(
             existing.decided_at = now
         if status_entry is not None:
             notify_status_change(db, application, history=status_entry)
+        return
+
+    if triggered:
+        trigger_reasons = triggers["reasons"] or [
+            "Additional verification is required."
+        ]
+        internal_reason = "Additional verification required: " + "; ".join(
+            trigger_reasons
+        )
+        status_entry = change_status(
+            application,
+            CanonicalStatus.pending_admin_review,
+            None,
+            internal_reason[:500],
+            public_reason=DEFAULT_PUBLIC_REASONS[
+                CanonicalStatus.pending_admin_review.value
+            ],
+        )
+        if existing is None:
+            existing = ReviewItem(
+                application_id=application.id, status=ReviewStatus.open.value
+            )
+            db.add(existing)
+            application.review_item = existing
+        existing.run_id = run.id
+        existing.status = ReviewStatus.open.value
+        existing.reasons = list(dict.fromkeys([*trigger_reasons, *reasons]))[:20]
+        existing.priority = 20
+        existing.decision_comment = None
+        existing.decided_by = None
+        existing.decided_at = None
+        if status_entry is not None:
+            notify_status_change(db, application, history=status_entry)
+
+        events = [NotificationEvent.pending_review]
+        if triggers["high_band"] or triggers["duplicate"] or triggers["reuse"]:
+            events.append(NotificationEvent.suspicious_document)
+        if triggers["qr_mismatch"] or triggers["duplicate"] or triggers["reuse"]:
+            events.append(NotificationEvent.verification_failure)
+        emitted: set[NotificationEvent] = set()
+        for event in events:
+            if event in emitted:
+                continue
+            emitted.add(event)
+            notify(event, application, db=db)
+        if any(check.result == Result.mismatch.value for check in checks):
+            notify(NotificationEvent.document_mismatch, application, db=db)
         return
 
     status_entry = change_status(
@@ -1297,6 +1626,7 @@ def _perform(db: Session, application: Application, run: ValidationRun) -> None:
     checks: list[Check] = []
     reasons: list[str] = []
     extractions = []
+    extractions_by_document: dict[int, Any] = {}
     sources: list[SourceRecord] = []
     photo_analyses: list[PhotoAnalysis] = []
     config = rules()
@@ -1407,6 +1737,7 @@ def _perform(db: Session, application: Application, run: ValidationRun) -> None:
             db, document, application, result, status=RunStatus.completed.value
         )
         extractions.append(result)
+        extractions_by_document[document.id] = result
         source = _source_record(
             document,
             result,
@@ -1579,8 +1910,10 @@ def _perform(db: Session, application: Application, run: ValidationRun) -> None:
 
         _store_ocr(db, document, application, result, status=RunStatus.completed.value)
         extractions.append(result)
+        extractions_by_document[document.id] = result
         if document.kind == DocumentKind.aadhaar.value:
             _store_aadhaar(db, document, application, result)
+            _store_qr_result(db, document, application, result)
         source = _source_record(document, result, document.kind_label)
         if source is not None:
             sources.append(source)
@@ -1631,6 +1964,32 @@ def _perform(db: Session, application: Application, run: ValidationRun) -> None:
         photo_analyses.append(analysis)
         checks.extend(_photo_to_checks(document, analysis))
 
+    authenticity_summary = authenticity_service.unavailable_summary(
+        str(config["authenticity"]["config_version"])
+    )
+    try:
+        authenticity_checks, authenticity_summary = (
+            authenticity_service.analyze_application(
+                db, application, documents, extractions_by_document
+            )
+        )
+        checks.extend(authenticity_checks)
+    except Exception as exc:  # noqa: BLE001 - advisory analysis must never break a run
+        logger.warning(
+            "Authenticity analysis unavailable for application %s (%s)",
+            application.id,
+            type(exc).__name__,
+        )
+        authenticity_summary = authenticity_service.unavailable_summary(
+            str(config["authenticity"]["config_version"])
+        )
+        checks.append(
+            authenticity_service.unavailable_check(
+                field="Authenticity analysis",
+                detail="Authenticity analysis unavailable for this validation run.",
+            )
+        )
+
     checks.sort(key=lambda check: CATEGORY_ORDER.get(check.category, 9))
     for index, check in enumerate(checks):
         finding = _from_check(application, check, index)
@@ -1679,6 +2038,7 @@ def _perform(db: Session, application: Application, run: ValidationRun) -> None:
             check
             for check in checks
             if (check.meta or {}).get("document_id") == document.id
+            and not (check.meta or {}).get("admin_only")
         ]
         document_critical = sum(
             1 for check in related if check.severity == Severity.critical.value
@@ -1738,6 +2098,7 @@ def _perform(db: Session, application: Application, run: ValidationRun) -> None:
         "engine": next((result.engine for result in extractions if result.engine), None),
         "documents_read": len(extractions),
         "documents": document_summaries,
+        "authenticity": authenticity_summary,
     }
     _sync_review(db, application, run, checks, reasons)
 

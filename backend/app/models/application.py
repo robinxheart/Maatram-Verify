@@ -52,6 +52,11 @@ class Application(Base, TimestampMixin):
     decisions: Mapped[list["ApplicationDecision"]] = relationship(  # noqa: F821
         cascade="all, delete-orphan", order_by="ApplicationDecision.id"
     )
+    appeals: Mapped[list["Appeal"]] = relationship(  # noqa: F821
+        back_populates="application",
+        cascade="all, delete-orphan",
+        order_by="Appeal.id",
+    )
 
     @property
     def latest_run(self):

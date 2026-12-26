@@ -11,6 +11,7 @@ from app.core.config import rules
 from app.db.session import get_db, get_session_factory
 from app.models.access_log import DocumentAccessLog
 from app.models.accuracy import AccuracyRun
+from app.models.appeal import Appeal
 from app.models.application import Application
 from app.models.document import (
     Document,
@@ -18,18 +19,29 @@ from app.models.document import (
     DocumentQrResult,
     ExtractedMark,
 )
-from app.models.enums import CanonicalStatus, ReviewStatus, Role, RunStatus
+from app.models.enums import (
+    AppealStatus,
+    CanonicalStatus,
+    NotificationEvent,
+    ReviewStatus,
+    Role,
+    RunStatus,
+)
 from app.models.review import AuditLog, ReviewItem
 from app.models.user import User
 from app.models.validation import Finding, ValidationRun
 from app.schemas.application import (
     AdminAccessEventOut,
     AdminAccessPage,
+    AdminAppealOut,
     AdminDecisionOut,
+    AppealDecideRequest,
+    AppealReasonRequest,
     ApplicationList,
     ApplicationOut,
     DecisionOverrideRequest,
     MarkCorrection,
+    ReopenRequest,
     ReviewDecision,
 )
 from app.services.access_log import (
@@ -37,6 +49,7 @@ from app.services.access_log import (
     AccessAction,
     log_document_access,
 )
+from app.services import appeals as appeal_service
 from app.services.audit import write_audit
 from app.services.decisions import (
     appeal_deadline_for,
@@ -46,7 +59,7 @@ from app.services.decisions import (
     store_decision,
 )
 from app.services.evaluation import latest_run_summary, run_evaluation
-from app.services.notifications import notify_status_change
+from app.services.notifications import notify, notify_status_change
 from app.services.redaction import redact_value
 from app.services.settings import effective_settings
 from app.services.status import (
@@ -608,6 +621,322 @@ def correct_extracted_mark(
             "corrected_marks": mark.corrected_marks,
         },
         "run": {"id": run.id, "status": run.status},
+    }
+
+
+APPEAL_STATUSES = {item.value for item in AppealStatus}
+
+
+def _appeal_or_404(db: Session, appeal_id: int) -> tuple[Appeal, Application]:
+    appeal = db.get(Appeal, appeal_id)
+    if appeal is None:
+        raise HTTPException(status_code=404, detail="Appeal not found.")
+    application = db.get(Application, appeal.application_id)
+    if application is None:
+        raise HTTPException(status_code=404, detail="Application not found.")
+    return appeal, application
+
+
+def _admin_appeal_payload(appeal: Appeal, application: Application) -> dict:
+    return AdminAppealOut(
+        id=appeal.id,
+        application_id=appeal.application_id,
+        status=appeal.status,
+        reason=appeal.reason,
+        deadline=appeal.deadline,
+        document_ids=list(appeal.document_ids or []),
+        decision_reason=appeal.decision_reason,
+        decided_at=appeal.decided_at,
+        created_at=appeal.created_at,
+        student_id=appeal.student_id,
+        rejection_decision_id=appeal.rejection_decision_id,
+        decided_by_id=appeal.decided_by_id,
+        decided_by_email=appeal.decided_by_email,
+        updated_at=appeal.updated_at,
+        application_reference=application.reference,
+        applicant_name=application.applicant_name,
+        application_status=canonical_status(application.status),
+    ).model_dump(mode="json")
+
+
+def _decide_appeal(
+    appeal_id: int,
+    outcome: str,
+    payload: AppealReasonRequest,
+    request: Request,
+    db: Session,
+    admin: User,
+) -> dict:
+    appeal, application = _appeal_or_404(db, appeal_id)
+    if appeal.status != AppealStatus.pending.value:
+        raise HTTPException(status_code=409, detail="This appeal was already decided.")
+    current_status = canonical_status(application.status)
+    if current_status != CanonicalStatus.appeal_pending.value:
+        raise HTTPException(
+            status_code=409,
+            detail="Only an application with a pending appeal can be decided here.",
+        )
+    if outcome not in (AppealStatus.approved.value, AppealStatus.rejected.value):
+        raise HTTPException(status_code=422, detail="outcome must be approved or rejected.")
+
+    safe_reason = str(redact_value(" ".join(payload.reason.split())))
+    settings_version, _ = effective_settings(db)
+    now = datetime.now(timezone.utc)
+    new_status = (
+        CanonicalStatus.approved.value
+        if outcome == AppealStatus.approved.value
+        else CanonicalStatus.rejected.value
+    )
+    appeal.status = outcome
+    appeal.decision_reason = safe_reason
+    appeal.decided_by_id = admin.id
+    appeal.decided_by_email = admin.email
+    appeal.decided_at = now
+    status_entry = change_status(
+        application,
+        CanonicalStatus(new_status),
+        admin,
+        f"Appeal {outcome}: {safe_reason}",
+    )
+
+    reasons_en, reasons_ta, _ = outcome_reasons(new_status)
+    latest_run = getattr(application, "latest_run", None)
+    decision = store_decision(
+        db,
+        application,
+        outcome=new_status,
+        rule_trace=[
+            manual_trace_entry(
+                new_status, rule_id="appeal_decision", comment=safe_reason
+            )
+        ],
+        reasons_en=reasons_en,
+        reasons_ta=reasons_ta,
+        settings_version=settings_version,
+        run_id=getattr(latest_run, "id", None),
+        decided_by=admin.email,
+        comment=safe_reason,
+    )
+    item = application.review_item
+    if item is not None and item.status in (
+        ReviewStatus.open.value,
+        ReviewStatus.in_review.value,
+    ):
+        item.status = outcome
+        item.decision_comment = safe_reason
+        item.decided_by = admin.id
+        item.decided_at = now
+        if item.assigned_to is None:
+            item.assigned_to = admin.id
+    write_audit(
+        db,
+        action=f"appeal.{outcome}",
+        entity_type="appeal",
+        entity_id=appeal.id,
+        application_id=application.id,
+        actor_id=admin.id,
+        actor_email=admin.email,
+        detail={
+            "reference": application.reference,
+            "appeal_id": appeal.id,
+            "outcome": outcome,
+            "reason": safe_reason,
+            "decision_id": decision.id,
+        },
+        request=request,
+    )
+    notify(NotificationEvent.appeal_decision, application, db=db)
+    db.commit()
+    db.refresh(appeal)
+    db.refresh(application)
+    appeal_payload = _admin_appeal_payload(appeal, application)
+    decision_payload = AdminDecisionOut(
+        id=decision.id,
+        outcome=decision.outcome,
+        reasons_en=decision.reasons_en or [],
+        reasons_ta=decision.reasons_ta or [],
+        created_at=decision.created_at,
+        run_id=decision.run_id,
+        rule_trace=decision.rule_trace or [],
+        settings_version=decision.settings_version,
+        decided_by=decision.decided_by,
+        comment=decision.comment,
+    ).model_dump(mode="json")
+    return {
+        "id": appeal.id,
+        "status": appeal.status,
+        "outcome": new_status,
+        "application_id": application.id,
+        "application_status": canonical_status(application.status),
+        "previous_status": current_status,
+        "decided_at": now.isoformat(),
+        "decided_by_email": admin.email,
+        "appeal": appeal_payload,
+        "decision": decision_payload,
+    }
+
+
+@router.get("/appeals")
+def list_appeals(
+    db: Session = Depends(get_db),
+    _: User = Depends(require_admin),
+    status: str | None = None,
+    application_id: int | None = None,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+) -> dict:
+    status_filter = None
+    if status is not None:
+        status_filter = status.strip().lower()
+        if status_filter not in APPEAL_STATUSES:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "status must be one of: "
+                    + ", ".join(sorted(APPEAL_STATUSES))
+                    + "."
+                ),
+            )
+    conditions = []
+    if status_filter is not None:
+        conditions.append(Appeal.status == status_filter)
+    if application_id is not None:
+        conditions.append(Appeal.application_id == application_id)
+    total = (
+        db.scalar(
+            select(func.count()).select_from(Appeal).where(*conditions)
+        )
+        or 0
+    )
+    rows = db.execute(
+        select(Appeal, Application)
+        .join(Application, Application.id == Appeal.application_id)
+        .where(*conditions)
+        .order_by(Appeal.created_at.desc(), Appeal.id.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    ).all()
+    counts = {key: 0 for key in APPEAL_STATUSES}
+    for key, count in db.execute(
+        select(Appeal.status, func.count()).group_by(Appeal.status)
+    ).all():
+        if key in counts:
+            counts[key] = int(count)
+    counts["all"] = (
+        db.scalar(select(func.count()).select_from(Appeal)) or 0
+    )
+    return {
+        "items": [
+            _admin_appeal_payload(appeal, application)
+            for appeal, application in rows
+        ],
+        "total": int(total),
+        "page": page,
+        "page_size": page_size,
+        "counts": counts,
+    }
+
+
+@router.get("/appeals/{appeal_id}")
+def get_appeal(
+    appeal_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_admin),
+) -> dict:
+    appeal, application = _appeal_or_404(db, appeal_id)
+    return _admin_appeal_payload(appeal, application)
+
+
+@router.post("/appeals/{appeal_id}/approve")
+def approve_appeal(
+    appeal_id: int,
+    payload: AppealReasonRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> dict:
+    return _decide_appeal(
+        appeal_id, AppealStatus.approved.value, payload, request, db, admin
+    )
+
+
+@router.post("/appeals/{appeal_id}/reject")
+def reject_appeal(
+    appeal_id: int,
+    payload: AppealReasonRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> dict:
+    return _decide_appeal(
+        appeal_id, AppealStatus.rejected.value, payload, request, db, admin
+    )
+
+
+@router.post("/appeals/{appeal_id}/decide")
+def decide_appeal(
+    appeal_id: int,
+    payload: AppealDecideRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> dict:
+    return _decide_appeal(
+        appeal_id, payload.outcome, payload, request, db, admin
+    )
+
+
+@router.post("/applications/{application_id}/reopen")
+def reopen_application(
+    application_id: int,
+    payload: ReopenRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> dict:
+    application = db.get(Application, application_id)
+    if application is None:
+        raise HTTPException(status_code=404, detail="Application not found.")
+    current_status = canonical_status(application.status)
+    if current_status != CanonicalStatus.rejected.value:
+        raise HTTPException(
+            status_code=409, detail="Only a rejected application can be reopened."
+        )
+    if appeal_service.active_run(db, application.id) is not None:
+        raise HTTPException(
+            status_code=409, detail="Checks are already running on this application."
+        )
+    safe_comment = str(redact_value(" ".join(payload.comment.split())))
+    status_entry = change_status(
+        application,
+        CanonicalStatus.reverification_pending,
+        admin,
+        f"Application reopened by admin: {safe_comment}",
+    )
+    write_audit(
+        db,
+        action="application.reopened",
+        entity_type="application",
+        entity_id=application.id,
+        application_id=application.id,
+        actor_id=admin.id,
+        actor_email=admin.email,
+        detail={
+            "reference": application.reference,
+            "previous_status": current_status,
+            "comment": safe_comment,
+        },
+        request=request,
+    )
+    if status_entry is not None:
+        notify_status_change(db, application, history=status_entry)
+    db.commit()
+    return {
+        "application_id": application.id,
+        "status": canonical_status(application.status),
+        "previous_status": current_status,
+        "comment": safe_comment,
+        "reopened_by_email": admin.email,
     }
 
 

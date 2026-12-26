@@ -143,6 +143,7 @@ def test_migrates_copy_of_seeded_database_without_data_loss(tmp_path):
             "0005_document_authenticity",
             "0006_document_qr_results",
             "0007_settings_and_application_decisions",
+            "0008_appeals",
         ]
         assert result.backup_path is not None
         assert result.backup_path.exists()
@@ -159,6 +160,7 @@ def test_migrates_copy_of_seeded_database_without_data_loss(tmp_path):
         assert "app_settings" not in backup_tables
         assert "settings_versions" not in backup_tables
         assert "application_decisions" not in backup_tables
+        assert "appeals" not in backup_tables
         assert "schema_migrations" not in backup_tables
         assert _counts(result.backup_path) == before
 
@@ -176,6 +178,24 @@ def test_migrates_copy_of_seeded_database_without_data_loss(tmp_path):
         assert "app_settings" in migrated_tables
         assert "settings_versions" in migrated_tables
         assert "application_decisions" in migrated_tables
+        assert "appeals" in migrated_tables
+        assert {
+            "application_id",
+            "student_id",
+            "reason",
+            "status",
+            "deadline",
+            "rejection_decision_id",
+            "document_ids",
+            "decision_reason",
+            "decided_by_id",
+            "decided_by_email",
+            "decided_at",
+            "created_at",
+            "updated_at",
+        } <= {
+            column["name"] for column in inspect(engine).get_columns("appeals")
+        }
         assert "public_reason" in {
             column["name"]
             for column in inspect(engine).get_columns("application_status_history")
@@ -290,6 +310,7 @@ def test_migrates_copy_of_seeded_database_without_data_loss(tmp_path):
             "0005_document_authenticity",
             "0006_document_qr_results",
             "0007_settings_and_application_decisions",
+            "0008_appeals",
         ]
 
         with Session(engine) as session:
@@ -343,6 +364,7 @@ def test_minimal_legacy_database_is_backed_up_beside_file(tmp_path):
             "0005_document_authenticity",
             "0006_document_qr_results",
             "0007_settings_and_application_decisions",
+            "0008_appeals",
         ]
         assert result.backup_path is not None
         assert result.backup_path.parent == data_dir / "backups"
@@ -359,6 +381,7 @@ def test_minimal_legacy_database_is_backed_up_beside_file(tmp_path):
         assert "app_settings" in migrated_legacy_tables
         assert "settings_versions" in migrated_legacy_tables
         assert "application_decisions" in migrated_legacy_tables
+        assert "appeals" in migrated_legacy_tables
         assert _counts_legacy(database) == (1, 1)
     finally:
         engine.dispose()
@@ -387,6 +410,7 @@ def test_init_db_skips_backup_for_empty_and_in_memory_databases(tmp_path):
             "0005_document_authenticity",
             "0006_document_qr_results",
             "0007_settings_and_application_decisions",
+            "0008_appeals",
         ]
         assert result.backup_path is None
         assert not (tmp_path / "backups").exists()
@@ -402,6 +426,7 @@ def test_init_db_skips_backup_for_empty_and_in_memory_databases(tmp_path):
         assert "app_settings" in fresh_tables
         assert "settings_versions" in fresh_tables
         assert "application_decisions" in fresh_tables
+        assert "appeals" in fresh_tables
         assert "public_reason" in {
             column["name"]
             for column in inspect(engine).get_columns("application_status_history")
@@ -420,6 +445,7 @@ def test_init_db_skips_backup_for_empty_and_in_memory_databases(tmp_path):
             "0005_document_authenticity",
             "0006_document_qr_results",
             "0007_settings_and_application_decisions",
+            "0008_appeals",
         ]
         assert result.backup_path is None
         memory_tables = set(inspect(memory).get_table_names())
@@ -428,6 +454,7 @@ def test_init_db_skips_backup_for_empty_and_in_memory_databases(tmp_path):
         assert "app_settings" in memory_tables
         assert "settings_versions" in memory_tables
         assert "application_decisions" in memory_tables
+        assert "appeals" in memory_tables
         assert "public_reason" in {
             column["name"]
             for column in inspect(memory).get_columns("application_status_history")

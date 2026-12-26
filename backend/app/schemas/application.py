@@ -4,7 +4,7 @@ import re
 from datetime import date, datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.services.redaction import redact_value, sanitize_student_value
 from app.services.status import canonical_status
@@ -432,6 +432,35 @@ class AdminDecisionOut(StudentDecisionOut):
     comment: str | None = None
 
 
+class StudentAppealOut(_OutputModel):
+    """Student allow-list view of an appeal, including its deadline."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    application_id: int
+    status: str
+    reason: str
+    deadline: datetime
+    document_ids: list[int] = Field(default_factory=list)
+    decision_reason: str | None = None
+    decided_at: datetime | None = None
+    created_at: datetime
+
+
+class AdminAppealOut(StudentAppealOut):
+    """Admin view with application context and decision actor details."""
+
+    application_reference: str | None = None
+    applicant_name: str | None = None
+    application_status: str | None = None
+    rejection_decision_id: int | None = None
+    decided_by_id: int | None = None
+    decided_by_email: str | None = None
+    updated_at: datetime | None = None
+    student_id: int | None = None
+
+
 class StudentApplicationDetail(ApplicationOut):
     """Student detail: no review key, classification, confidence or metadata."""
 
@@ -442,6 +471,9 @@ class StudentApplicationDetail(ApplicationOut):
     status_history: list[StatusHistoryOut] = Field(default_factory=list)
     decision: StudentDecisionOut | None = None
     decisions: list[StudentDecisionOut] = Field(default_factory=list)
+    appeal_deadline: datetime | None = None
+    appeal_window_open: bool = False
+    appeals: list[StudentAppealOut] = Field(default_factory=list)
 
 
 class AdminApplicationDetail(ApplicationOut):
@@ -455,6 +487,9 @@ class AdminApplicationDetail(ApplicationOut):
     status_history: list[AdminStatusHistoryOut] = Field(default_factory=list)
     decision: AdminDecisionOut | None = None
     decisions: list[AdminDecisionOut] = Field(default_factory=list)
+    appeal_deadline: datetime | None = None
+    appeal_window_open: bool = False
+    appeals: list[AdminAppealOut] = Field(default_factory=list)
 
 
 # Backwards-compatible aliases for internal/admin imports.
@@ -548,3 +583,124 @@ class DecisionOverrideRequest(BaseModel):
 class MarkCorrection(BaseModel):
     marks_obtained: float = Field(ge=0, le=1000)
     subject: str | None = Field(default=None, max_length=160)
+
+
+class ApplicationUpdate(BaseModel):
+    """Student edits to entered values before a final decision/appeal window."""
+
+    applicant_name: str | None = Field(default=None, min_length=2, max_length=160)
+    date_of_birth: date | None = None
+    father_name: str | None = Field(default=None, min_length=2, max_length=160)
+    mother_name: str | None = Field(default=None, min_length=2, max_length=160)
+    phone: str | None = Field(default=None, min_length=6, max_length=24)
+    address: str | None = Field(default=None, min_length=5, max_length=500)
+    is_orphan: bool | None = None
+    is_first_graduate: bool | None = None
+    class_10: EducationRecordIn | None = None
+    class_11: EducationRecordIn | None = None
+    class_12: EducationRecordIn | None = None
+
+    @model_validator(mode="after")
+    def require_change(self):
+        if not self.model_fields_set:
+            raise ValueError("Supply at least one field to update.")
+        return self
+
+    @field_validator("applicant_name", "father_name", "mother_name")
+    @classmethod
+    def tidy_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = " ".join(value.split())
+        if len(cleaned) < 2:
+            raise ValueError("this field is required")
+        return cleaned
+
+    @field_validator("phone")
+    @classmethod
+    def valid_phone(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = " ".join(value.split())
+        digits = re.sub(r"\D", "", cleaned)
+        if not 7 <= len(digits) <= 15:
+            raise ValueError("enter a phone number with 7 to 15 digits")
+        return cleaned
+
+    @field_validator("address")
+    @classmethod
+    def tidy_address(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = " ".join(value.split())
+        if len(cleaned) < 5:
+            raise ValueError("enter the full postal address")
+        return cleaned
+
+    @field_validator("date_of_birth")
+    @classmethod
+    def sensible_birth_date(cls, value: date | None) -> date | None:
+        if value is None:
+            return None
+        if value > date.today():
+            raise ValueError("date of birth cannot be in the future")
+        if value.year < 1900:
+            raise ValueError("enter a valid date of birth")
+        return value
+
+
+class AppealCreate(BaseModel):
+    reason: str = Field(min_length=3, max_length=2000)
+    document_ids: list[int] = Field(default_factory=list, max_length=20)
+
+    @field_validator("reason")
+    @classmethod
+    def tidy_reason(cls, value: str) -> str:
+        cleaned = " ".join(value.split())
+        if len(cleaned) < 3:
+            raise ValueError("explain why you are appealing")
+        return cleaned
+
+
+class AppealReasonRequest(BaseModel):
+    """Mandatory admin reason; accepts either ``reason`` or ``comment``."""
+
+    reason: str | None = Field(default=None, max_length=2000)
+    comment: str | None = Field(default=None, max_length=2000)
+
+    @model_validator(mode="after")
+    def tidy_reason(self):
+        raw = self.reason if self.reason not in (None, "") else self.comment
+        cleaned = " ".join(str(raw or "").split())
+        if len(cleaned) < 3:
+            raise ValueError("a reason is required for every appeal decision")
+        self.reason = cleaned
+        return self
+
+
+class AppealDecideRequest(AppealReasonRequest):
+    outcome: str = Field(min_length=1, max_length=30)
+
+    @field_validator("outcome")
+    @classmethod
+    def tidy_outcome(cls, value: str) -> str:
+        cleaned = value.strip().lower()
+        if cleaned not in {"approved", "rejected"}:
+            raise ValueError("outcome must be approved or rejected")
+        return cleaned
+
+
+class ReopenRequest(BaseModel):
+    """Mandatory admin comment for reopening a rejected application."""
+
+    comment: str | None = Field(default=None, max_length=2000)
+    reason: str | None = Field(default=None, max_length=2000)
+
+    @model_validator(mode="after")
+    def tidy_comment(self):
+        raw = self.comment if self.comment not in (None, "") else self.reason
+        cleaned = " ".join(str(raw or "").split())
+        if len(cleaned) < 3:
+            raise ValueError("a comment is required to reopen an application")
+        self.comment = cleaned
+        return self

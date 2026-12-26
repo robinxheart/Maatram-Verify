@@ -27,6 +27,7 @@ from app.schemas.application import (
     StudentDocumentOut,
     StudentUploadResult,
 )
+from app.services import appeals as appeal_service
 from app.services import preview as preview_service
 from app.services import storage
 from app.services.access_log import log_denied_access, log_document_access
@@ -37,6 +38,7 @@ from app.services.document_extract import (
     qr_result_payload,
 )
 from app.services.redaction import redact_value
+from app.services.settings import effective_settings
 
 router = APIRouter(prefix="/api", tags=["documents"])
 
@@ -102,6 +104,11 @@ async def upload_document(
     auth: OptionalAuth = Depends(get_optional_auth),
 ) -> StudentUploadResult | AdminUploadResult:
     user, application = require_application_access(application_id, db, request, auth)
+    if user.role != Role.admin.value:
+        _, settings_values = effective_settings(db)
+        block = appeal_service.edit_block_reason(db, application, settings_values)
+        if block:
+            raise HTTPException(status_code=409, detail=block)
     config = rules()
     requested = (kind or "auto").strip().lower()
     cap = min(get_settings().max_upload_mb, config["uploads"]["max_mb"]) * 1024 * 1024
@@ -431,6 +438,11 @@ def delete_document(
 ):
     user = _require_user(db, request, auth, document_id)
     document, application = _document_or_404(db, document_id, user, request)
+    if user.role != Role.admin.value:
+        _, settings_values = effective_settings(db)
+        block = appeal_service.edit_block_reason(db, application, settings_values)
+        if block:
+            raise HTTPException(status_code=409, detail=block)
     filename = document.original_filename
     kind = document.kind
     try:

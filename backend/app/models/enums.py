@@ -32,6 +32,12 @@ class CanonicalStatus(str, Enum):
     appeal_pending = "APPEAL PENDING"
 
 
+class AppealStatus(str, Enum):
+    pending = "pending"
+    approved = "approved"
+    rejected = "rejected"
+
+
 class DocumentKind(str, Enum):
     # Specific kinds introduced with multi-document verification.
     marksheet_10 = "marksheet_10"

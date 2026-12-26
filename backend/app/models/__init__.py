@@ -2,6 +2,7 @@
 
 from app.models.access_log import DocumentAccessLog
 from app.models.accuracy import AccuracyRun
+from app.models.appeal import Appeal
 from app.models.application import Application, EducationRecord, EnteredMark
 from app.models.base import Base
 from app.models.decision import ApplicationDecision
@@ -28,6 +29,7 @@ from app.models.validation import Finding, ValidationRun
 __all__ = [
     "AccuracyRun",
     "AppSettings",
+    "Appeal",
     "Application",
     "ApplicationDecision",
     "ApplicationStatusHistory",

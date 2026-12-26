@@ -43,7 +43,9 @@ _CANONICAL_BY_VALUE = {status.value: status for status in CanonicalStatus}
 
 ALLOWED_TRANSITIONS: dict[CanonicalStatus | None, frozenset[CanonicalStatus]] = {
     None: frozenset({CanonicalStatus.submitted}),
-    CanonicalStatus.submitted: frozenset({CanonicalStatus.processing}),
+    CanonicalStatus.submitted: frozenset(
+        {CanonicalStatus.processing, CanonicalStatus.reverification_pending}
+    ),
     CanonicalStatus.processing: frozenset(
         {
             CanonicalStatus.verified,
@@ -51,6 +53,7 @@ ALLOWED_TRANSITIONS: dict[CanonicalStatus | None, frozenset[CanonicalStatus]] = 
             CanonicalStatus.pending_admin_review,
             CanonicalStatus.rejected,
             CanonicalStatus.correction_required,
+            CanonicalStatus.reverification_pending,
         }
     ),
     CanonicalStatus.pending_admin_review: frozenset(
@@ -59,6 +62,7 @@ ALLOWED_TRANSITIONS: dict[CanonicalStatus | None, frozenset[CanonicalStatus]] = 
             CanonicalStatus.rejected,
             CanonicalStatus.correction_required,
             CanonicalStatus.processing,
+            CanonicalStatus.reverification_pending,
         }
     ),
     CanonicalStatus.verified: frozenset(
@@ -67,6 +71,7 @@ ALLOWED_TRANSITIONS: dict[CanonicalStatus | None, frozenset[CanonicalStatus]] = 
             CanonicalStatus.rejected,
             CanonicalStatus.correction_required,
             CanonicalStatus.processing,
+            CanonicalStatus.reverification_pending,
         }
     ),
     CanonicalStatus.correction_required: frozenset(
@@ -75,7 +80,9 @@ ALLOWED_TRANSITIONS: dict[CanonicalStatus | None, frozenset[CanonicalStatus]] = 
     CanonicalStatus.reverification_pending: frozenset(
         {CanonicalStatus.processing}
     ),
-    CanonicalStatus.rejected: frozenset({CanonicalStatus.appeal_pending}),
+    CanonicalStatus.rejected: frozenset(
+        {CanonicalStatus.appeal_pending, CanonicalStatus.reverification_pending}
+    ),
     CanonicalStatus.appeal_pending: frozenset(
         {CanonicalStatus.approved, CanonicalStatus.rejected}
     ),

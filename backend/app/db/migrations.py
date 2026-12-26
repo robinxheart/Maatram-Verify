@@ -307,6 +307,38 @@ MIGRATIONS: tuple[Migration, ...] = (
             "CREATE INDEX IF NOT EXISTS ix_application_decisions_created_at ON application_decisions (created_at)",
         ),
     ),
+    Migration(
+        version="0008_appeals",
+        name="create appeals table",
+        statements=(
+            """
+            CREATE TABLE IF NOT EXISTS appeals (
+                id INTEGER NOT NULL PRIMARY KEY,
+                application_id INTEGER NOT NULL,
+                student_id INTEGER NOT NULL,
+                reason TEXT NOT NULL,
+                status VARCHAR(20) NOT NULL DEFAULT 'pending',
+                deadline DATETIME NOT NULL,
+                rejection_decision_id INTEGER,
+                document_ids JSON NOT NULL DEFAULT '[]',
+                decision_reason TEXT,
+                decided_by_id INTEGER,
+                decided_by_email VARCHAR(255),
+                decided_at DATETIME,
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(application_id) REFERENCES applications (id) ON DELETE CASCADE,
+                FOREIGN KEY(student_id) REFERENCES users (id) ON DELETE CASCADE,
+                FOREIGN KEY(rejection_decision_id) REFERENCES application_decisions (id) ON DELETE SET NULL,
+                FOREIGN KEY(decided_by_id) REFERENCES users (id) ON DELETE SET NULL
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS ix_appeals_application_id ON appeals (application_id)",
+            "CREATE INDEX IF NOT EXISTS ix_appeals_student_id ON appeals (student_id)",
+            "CREATE INDEX IF NOT EXISTS ix_appeals_status ON appeals (status)",
+            "CREATE INDEX IF NOT EXISTS ix_appeals_rejection_decision_id ON appeals (rejection_decision_id)",
+        ),
+    ),
 )
 
 

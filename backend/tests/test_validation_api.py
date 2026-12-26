@@ -126,7 +126,9 @@ def _default_photo(monkeypatch):
     )
 
 
-def fake_extraction(*, math=88, include_physics=True) -> Extraction:
+def fake_extraction(
+    *, math=88, include_physics=True, computer_science=None
+) -> Extraction:
     subjects = [
         SubjectRow("Mathematics", math, 100, "A", 95.0, 1),
         SubjectRow("English", 92, 100, "A+", 94.0, 1),
@@ -134,6 +136,10 @@ def fake_extraction(*, math=88, include_physics=True) -> Extraction:
     ]
     if include_physics:
         subjects.insert(2, SubjectRow("Physics", 81, 100, "A", 94.0, 1))
+    if computer_science is not None:
+        subjects.append(
+            SubjectRow("Computer Science", computer_science, 100, "A", 94.0, 1)
+        )
     extraction = Extraction(
         pages=[OcrPage(number=1, width=1240, height=1754, words=[], text="")],
         name=Field(value="Test Student", confidence=95.0, page=1),
@@ -183,7 +189,7 @@ def test_validation_records_mismatch_missing_subject_and_review(
     assert response.status_code == 202, response.text
 
     detail = client.get(f"/api/applications/{application_id}", headers=student_headers).json()
-    assert detail["status"] == "PENDING ADMIN REVIEW"
+    assert detail["status"] == "CORRECTION REQUIRED"
     run = detail["latest_run"]
     assert run["status"] == "completed"
     assert run["overall"] == "fail"
@@ -221,33 +227,39 @@ def test_validation_records_mismatch_missing_subject_and_review(
         "Chemistry",
     }
 
+    assert detail["decision"]["outcome"] == "CORRECTION REQUIRED"
+    assert any("Mathematics" in reason for reason in detail["decision"]["reasons_en"])
     session = TestingSession()
-    review = session.query(ReviewItem).filter_by(application_id=application_id).one()
-    assert review.status == ReviewStatus.open.value
-    assert review.priority == 20
-    assert any("Mathematics" in reason for reason in review.reasons)
+    assert (
+        session.query(ReviewItem).filter_by(application_id=application_id).count() == 0
+    )
     session.close()
 
 
 def test_passing_run_verifies_application(client, student_headers, monkeypatch):
-    application_id = create_application(client, student_headers)
+    payload = application_payload()
+    payload["class_12"]["marks"].append(
+        {"subject": "Computer Science", "marks_obtained": 92, "max_marks": 100}
+    )
+    application_id = create_application(client, student_headers, payload)
     attach_documents(client, student_headers, application_id)
     monkeypatch.setattr(
         validation_service,
         "extract_document",
-        lambda data, mime, kind=None: fake_extraction(math=85),
+        lambda data, mime, kind=None: fake_extraction(math=85, computer_science=92),
     )
 
     response = client.post(f"/api/applications/{application_id}/validate", headers=student_headers)
     assert response.status_code == 202, response.text
     detail = client.get(f"/api/applications/{application_id}", headers=student_headers).json()
-    assert detail["status"] == "VERIFIED"
+    assert detail["status"] == "APPROVED"
+    assert detail["decision"]["outcome"] == "APPROVED"
     assert detail["latest_run"]["overall"] == "pass"
     assert detail["latest_run"]["summary"]["critical"] == 0
     assert detail["latest_run"]["summary"]["verdict"] == (
-        "All checks passed. 4 subjects match the mark sheet and identity details are consistent."
+        "All checks passed. 5 subjects match the mark sheet and identity details are consistent."
     )
-    assert len(detail["latest_run"]["findings"]) == 12
+    assert len(detail["latest_run"]["findings"]) == 13
     consistency = [
         finding
         for finding in detail["latest_run"]["findings"]

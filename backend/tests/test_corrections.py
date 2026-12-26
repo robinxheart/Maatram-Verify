@@ -114,7 +114,10 @@ def test_correction_is_audited_and_the_new_run_clears_the_mismatch(
     )
     assert corrected["corrected_marks"] == 85
     assert corrected["corrected_subject"] == "Mathematics"
-    assert detail["review"]["status"] == "approved"
+    assert detail["status"] == "PENDING ADMIN REVIEW"
+    assert detail["decision"]["outcome"] == "PENDING ADMIN REVIEW"
+    assert detail["review"]["status"] == "open"
+    assert detail["review"]["decision_comment"] is None
 
     session = TestingSession()
     audit = session.scalars(
@@ -131,7 +134,8 @@ def test_correction_is_audited_and_the_new_run_clears_the_mismatch(
     assert entry.detail["after"]["marks_obtained"] == 85
     assert entry.detail["after"]["subject"] == "Mathematics"
     review = session.query(ReviewItem).filter_by(application_id=application_id).one()
-    assert review.status == "approved"
+    assert review.status == "open"
+    assert review.decision_comment is None
     session.close()
 
 

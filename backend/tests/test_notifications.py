@@ -759,7 +759,7 @@ def test_validation_finished_wires_progress_and_pending_review(
     validation_service._sync_review(db, application, run, [], [])
     db.commit()
 
-    assert application.status == CanonicalStatus.verified.value
+    assert application.status == CanonicalStatus.pending_admin_review.value
     student_events = {
         row.event_type
         for row in db.scalars(
@@ -775,7 +775,7 @@ def test_validation_finished_wires_progress_and_pending_review(
                 Notification.event_type == NotificationEvent.pending_review.value
             )
         )
-        is None
+        is not None
     )
 
     second = _create_application(client, student_headers)
@@ -806,17 +806,17 @@ def test_validation_finished_wires_progress_and_pending_review(
     validation_service._sync_review(db, application, run, checks, ["Mismatch."])
     db.commit()
 
-    assert application.status == CanonicalStatus.pending_admin_review.value
+    assert application.status == CanonicalStatus.correction_required.value
     all_notifications = db.scalars(select(Notification)).all()
     by_recipient: dict[int, set[str]] = {}
     for row in all_notifications:
         by_recipient.setdefault(row.recipient_user_id, set()).add(row.event_type)
-    assert "pending_review" in by_recipient[
-        db.scalar(select(User.id).where(User.role == Role.admin.value))
-    ]
-    assert {"verification_progress", "document_mismatch"} <= by_recipient[
-        application.student_id
-    ]
+    assert "pending_review" not in by_recipient.get(
+        db.scalar(select(User.id).where(User.role == Role.admin.value)), set()
+    )
+    assert "correction_requested" in by_recipient[application.student_id]
+    assert "document_mismatch" not in by_recipient[application.student_id]
+    assert application.review_item is None
     assert len(db.scalars(select(NotificationOutbox)).all()) == len(
         all_notifications
     )

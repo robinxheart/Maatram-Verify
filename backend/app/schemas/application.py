@@ -412,6 +412,26 @@ class ReviewOut(_OutputModel):
     updated_at: datetime
 
 
+class StudentDecisionOut(_OutputModel):
+    """Student-safe decision: outcome, neutral reasons and timestamp only."""
+
+    id: int
+    outcome: str
+    reasons_en: list[str] = Field(default_factory=list)
+    reasons_ta: list[str] = Field(default_factory=list)
+    created_at: datetime
+
+
+class AdminDecisionOut(StudentDecisionOut):
+    """Admin decision with the full rule trace, actor and settings version."""
+
+    run_id: int | None = None
+    rule_trace: list[dict[str, Any]] = Field(default_factory=list)
+    settings_version: int
+    decided_by: str
+    comment: str | None = None
+
+
 class StudentApplicationDetail(ApplicationOut):
     """Student detail: no review key, classification, confidence or metadata."""
 
@@ -420,6 +440,8 @@ class StudentApplicationDetail(ApplicationOut):
     latest_run: StudentRunOut | None = None
     extracted_marks: list[StudentExtractOut] = Field(default_factory=list)
     status_history: list[StatusHistoryOut] = Field(default_factory=list)
+    decision: StudentDecisionOut | None = None
+    decisions: list[StudentDecisionOut] = Field(default_factory=list)
 
 
 class AdminApplicationDetail(ApplicationOut):
@@ -431,6 +453,8 @@ class AdminApplicationDetail(ApplicationOut):
     extracted_marks: list[AdminExtractOut] = Field(default_factory=list)
     review: ReviewOut | None = None
     status_history: list[AdminStatusHistoryOut] = Field(default_factory=list)
+    decision: AdminDecisionOut | None = None
+    decisions: list[AdminDecisionOut] = Field(default_factory=list)
 
 
 # Backwards-compatible aliases for internal/admin imports.
@@ -491,6 +515,26 @@ class ApplicationList(_OutputModel):
 
 class ReviewDecision(BaseModel):
     comment: str = Field(min_length=3, max_length=2000)
+
+    @field_validator("comment")
+    @classmethod
+    def tidy_comment(cls, value: str) -> str:
+        cleaned = " ".join(value.split())
+        if len(cleaned) < 3:
+            raise ValueError("a comment is required for every decision")
+        return cleaned
+
+
+class DecisionOverrideRequest(BaseModel):
+    outcome: str = Field(min_length=1, max_length=60)
+    comment: str = Field(min_length=3, max_length=2000)
+
+    @field_validator("outcome")
+    @classmethod
+    def tidy_outcome(cls, value: str) -> str:
+        from app.services.decisions import canonical_outcome
+
+        return canonical_outcome(value)
 
     @field_validator("comment")
     @classmethod

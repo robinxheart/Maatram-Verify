@@ -47,6 +47,7 @@ ALLOWED_TRANSITIONS: dict[CanonicalStatus | None, frozenset[CanonicalStatus]] = 
     CanonicalStatus.processing: frozenset(
         {
             CanonicalStatus.verified,
+            CanonicalStatus.approved,
             CanonicalStatus.pending_admin_review,
             CanonicalStatus.rejected,
             CanonicalStatus.correction_required,

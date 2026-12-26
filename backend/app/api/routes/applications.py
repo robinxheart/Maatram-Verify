@@ -30,6 +30,7 @@ from app.schemas.application import (
     AdminAccessEventOut,
     AdminAccessHistory,
     AdminApplicationDetail,
+    AdminDecisionOut,
     AdminDocumentOut,
     AdminExtractOut,
     AdminRunOut,
@@ -45,6 +46,7 @@ from app.schemas.application import (
     StudentAccessEventOut,
     StudentAccessHistory,
     StudentApplicationDetail,
+    StudentDecisionOut,
     StudentDocumentOut,
     StudentExtractOut,
     StudentRunOut,
@@ -89,6 +91,11 @@ def _to_detail(
             EducationRecordOut.model_validate(record) for record in application.classes
         ],
     }
+    decisions = sorted(
+        list(getattr(application, "decisions", []) or []),
+        key=lambda row: (row.id or 0),
+    )
+    latest_decision = decisions[-1] if decisions else None
     if admin:
         review = None
         if application.review_item is not None:
@@ -168,6 +175,37 @@ def _to_detail(
                 )
                 for row in history
             ],
+            decision=(
+                AdminDecisionOut(
+                    id=latest_decision.id,
+                    outcome=latest_decision.outcome,
+                    reasons_en=latest_decision.reasons_en or [],
+                    reasons_ta=latest_decision.reasons_ta or [],
+                    created_at=latest_decision.created_at,
+                    run_id=latest_decision.run_id,
+                    rule_trace=latest_decision.rule_trace or [],
+                    settings_version=latest_decision.settings_version,
+                    decided_by=latest_decision.decided_by,
+                    comment=latest_decision.comment,
+                )
+                if latest_decision is not None
+                else None
+            ),
+            decisions=[
+                AdminDecisionOut(
+                    id=decision.id,
+                    outcome=decision.outcome,
+                    reasons_en=decision.reasons_en or [],
+                    reasons_ta=decision.reasons_ta or [],
+                    created_at=decision.created_at,
+                    run_id=decision.run_id,
+                    rule_trace=decision.rule_trace or [],
+                    settings_version=decision.settings_version,
+                    decided_by=decision.decided_by,
+                    comment=decision.comment,
+                )
+                for decision in decisions
+            ],
         )
     history = sorted(
         application.status_history, key=lambda row: (row.created_at, row.id or 0)
@@ -196,6 +234,27 @@ def _to_detail(
                 created_at=row.created_at,
             )
             for row in history
+        ],
+        decision=(
+            StudentDecisionOut(
+                id=latest_decision.id,
+                outcome=latest_decision.outcome,
+                reasons_en=latest_decision.reasons_en or [],
+                reasons_ta=latest_decision.reasons_ta or [],
+                created_at=latest_decision.created_at,
+            )
+            if latest_decision is not None
+            else None
+        ),
+        decisions=[
+            StudentDecisionOut(
+                id=decision.id,
+                outcome=decision.outcome,
+                reasons_en=decision.reasons_en or [],
+                reasons_ta=decision.reasons_ta or [],
+                created_at=decision.created_at,
+            )
+            for decision in decisions
         ],
     )
 

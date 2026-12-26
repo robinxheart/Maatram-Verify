@@ -331,7 +331,9 @@ def test_disabled_authenticity_skips_persisted_high_band_routing(
     validation_service._sync_review(db, application, run, [], [])
     db.commit()
     db.refresh(application)
-    assert application.status == CanonicalStatus.verified.value
+    assert application.status == CanonicalStatus.pending_admin_review.value
+    assert application.review_item is not None
+    assert application.review_item.status == "open"
 
 
 def test_authenticity_disabled_skips_analysis_in_validation(
@@ -359,7 +361,7 @@ def test_authenticity_disabled_skips_analysis_in_validation(
     assert all(
         item["category"] != "authenticity" for item in run["findings"]
     )
-    assert admin["status"] == CanonicalStatus.verified.value
+    assert admin["status"] == CanonicalStatus.pending_admin_review.value
 
     session = TestingSession()
     try:

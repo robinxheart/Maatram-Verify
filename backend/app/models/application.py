@@ -49,6 +49,9 @@ class Application(Base, TimestampMixin):
     review_item: Mapped["ReviewItem | None"] = relationship(  # noqa: F821
         back_populates="application", uselist=False, cascade="all, delete-orphan"
     )
+    decisions: Mapped[list["ApplicationDecision"]] = relationship(  # noqa: F821
+        cascade="all, delete-orphan", order_by="ApplicationDecision.id"
+    )
 
     @property
     def latest_run(self):

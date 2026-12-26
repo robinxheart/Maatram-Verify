@@ -38,6 +38,8 @@ from app.ocr.types import OcrUnavailable, SubjectRow
 from app.services.audit import write_audit
 from app.services import authenticity as authenticity_service
 from app.services.comparison import Check, EnteredMarkValue, compare_marks, comparison_confidence
+from app.services.decisions import collect_review_triggers, sync_decision
+from app.services.settings import effective_settings
 from app.services.consistency import (
     SourceRecord,
     build_identity_matrix,
@@ -968,11 +970,14 @@ def _income_checks(
     application: Application,
     document: Document,
     extraction,
+    income_limit: float | None = None,
 ) -> list[Check]:
     checks = _document_name_check(application, document, extraction)
     config = rules()["income"]
     amount = extraction.attributes.get("annual_income")
-    limit = float(config["max_annual_income"])
+    limit = float(
+        income_limit if income_limit is not None else config["max_annual_income"]
+    )
     meta = _doc_meta(document)
     if amount is not None:
         shown = f"INR {float(amount):,.0f}"
@@ -1360,12 +1365,13 @@ def _supporting_checks(
     application: Application,
     document: Document,
     extraction,
+    income_limit: float | None = None,
 ) -> list[Check]:
     kind = document.kind
     if kind == DocumentKind.aadhaar.value:
         return _aadhaar_checks(application, document, extraction)
     if kind == DocumentKind.income_certificate.value:
-        return _income_checks(application, document, extraction)
+        return _income_checks(application, document, extraction, income_limit)
     if kind == DocumentKind.community_certificate.value:
         return _community_checks(application, document, extraction)
     if kind == DocumentKind.first_graduate_certificate.value:
@@ -1379,145 +1385,9 @@ def _review_triggers(
     run: ValidationRun,
     checks: list[Check],
 ) -> dict[str, Any]:
-    """Collect deterministic Phase 3D triggers for an admin review.
+    """Delegate Phase 3D trigger detection to the shared decision engine."""
 
-    High authenticity bands, QR mismatches and cross-application duplicate or
-    reuse findings route to ``PENDING ADMIN REVIEW``. None of these triggers
-    may ever reject an application on their own.
-    """
-
-    summary = run.summary if isinstance(run.summary, dict) else {}
-    authenticity = summary.get("authenticity")
-    authenticity = authenticity if isinstance(authenticity, dict) else {}
-    authenticity_disabled = str(authenticity.get("status") or "") == "disabled"
-
-    high_documents = [
-        document
-        for document in (authenticity.get("documents") or [])
-        if isinstance(document, dict)
-        and str(document.get("band") or "").lower() == "high"
-    ]
-    if (
-        not authenticity_disabled
-        and not high_documents
-        and not authenticity.get("documents")
-    ):
-        try:
-            persisted_high = db.execute(
-                select(
-                    DocumentAuthenticity.document_id,
-                    DocumentAuthenticity.score,
-                )
-                .join(Document, Document.id == DocumentAuthenticity.document_id)
-                .where(
-                    Document.application_id == application.id,
-                    DocumentAuthenticity.band == "high",
-                )
-                .order_by(DocumentAuthenticity.document_id)
-            ).all()
-        except Exception:  # noqa: BLE001 - trigger detection must stay fail safe
-            persisted_high = []
-        high_documents = [
-            {
-                "document_id": document_id,
-                "kind": None,
-                "status": "completed",
-                "score": score,
-                "band": "high",
-            }
-            for document_id, score in persisted_high
-        ]
-
-    duplicates = [
-        record
-        for record in (authenticity.get("duplicates") or [])
-        if isinstance(record, dict)
-    ]
-    reuse = [
-        record
-        for record in (authenticity.get("reuse") or [])
-        if isinstance(record, dict)
-    ]
-
-    qr_mismatch = False
-    check_duplicates = False
-    check_reuse = False
-    for check in checks:
-        meta = check.meta if isinstance(check.meta, dict) else {}
-        qr_result = meta.get("qr_result")
-        if (
-            isinstance(qr_result, dict) and qr_result.get("status") == "mismatch"
-        ) or (check.field == "QR code" and check.detail == QR_STATUS_MISMATCH):
-            qr_mismatch = True
-        if check.category != "duplicate":
-            continue
-        field = str(check.field or "")
-        if field == "Duplicate across applications":
-            check_duplicates = True
-        elif "reused across applications" in field.lower():
-            check_reuse = True
-        elif meta.get("other_application_id") is not None:
-            if meta.get("reuse_kind"):
-                check_reuse = True
-            else:
-                check_duplicates = True
-
-    if not qr_mismatch:
-        try:
-            mismatch = db.scalar(
-                select(DocumentQrResult.id)
-                .join(Document, Document.id == DocumentQrResult.document_id)
-                .where(
-                    DocumentQrResult.application_id == application.id,
-                    DocumentQrResult.status == "mismatch",
-                )
-            )
-        except Exception:  # noqa: BLE001 - trigger detection must stay fail safe
-            mismatch = None
-        if mismatch is not None:
-            qr_mismatch = True
-
-    reasons: list[str] = []
-    for document in high_documents:
-        score = document.get("score")
-        document_id = document.get("document_id")
-        reasons.append(
-            f"Authenticity band is High for document #{document_id}"
-            + (f" (score {score})." if score is not None else ".")
-        )
-    if qr_mismatch:
-        reasons.append(f"QR code: {QR_STATUS_MISMATCH}.")
-    for record in duplicates:
-        reference = record.get("other_application_reference") or "another application"
-        reasons.append(
-            f"Document #{record.get('document_id')} duplicates a file in "
-            f"application {reference}."
-        )
-    if check_duplicates and not duplicates:
-        reasons.append("A document duplicates a file uploaded in another application.")
-    for record in reuse:
-        kind = str(record.get("reuse_kind") or "value").replace("_", " ")
-        reference = record.get("other_application_reference") or "another application"
-        reasons.append(
-            f"{kind.capitalize()} on document #{record.get('document_id')} is "
-            f"reused in application {reference}."
-        )
-    if check_reuse and not reuse:
-        reasons.append("A document value is reused across applications.")
-
-    route_flags = {
-        "high_band": bool(high_documents),
-        "qr_mismatch": qr_mismatch,
-        "duplicate": bool(duplicates or check_duplicates),
-        "reuse": bool(reuse or check_reuse),
-    }
-    route_reasons = authenticity_service.review_route_reasons(**route_flags)
-    return {
-        **route_flags,
-        "route_reasons": route_reasons,
-        "routed": bool(route_reasons),
-        "reasons": list(dict.fromkeys(reasons)),
-    }
+    return collect_review_triggers(db, application, run, checks)
 
 
 def _sync_review(
@@ -1526,111 +1396,23 @@ def _sync_review(
     run: ValidationRun,
     checks: list[Check],
     reasons: list[str],
+    *,
+    settings_version: int | None = None,
+    settings: dict[str, Any] | None = None,
 ) -> None:
-    critical = [check for check in checks if check.severity == Severity.critical.value]
-    warnings = [check for check in checks if check.severity == Severity.warning.value]
-    passed = not critical and not warnings
-    triggers = _review_triggers(db, application, run, checks)
-    triggered = bool(triggers.get("routed"))
-    existing = application.review_item
-    if existing is None:
-        existing = db.scalar(
-            select(ReviewItem).where(ReviewItem.application_id == application.id)
-        )
-    now = utcnow()
-
-    if passed and not triggered:
-        status_entry = change_status(
-            application,
-            CanonicalStatus.verified,
-            None,
-            "Verification checks passed.",
-        )
-        if existing is not None and existing.status in (
-            ReviewStatus.open.value,
-            ReviewStatus.in_review.value,
-        ):
-            existing.status = ReviewStatus.approved.value
-            existing.decision_comment = (
-                "Closed automatically after a passing validation run."
-            )
-            existing.decided_at = now
-        if status_entry is not None:
-            notify_status_change(db, application, history=status_entry)
-        return
-
-    if triggered:
-        trigger_reasons = triggers["reasons"] or [
-            "Additional verification is required."
-        ]
-        internal_reason = "Additional verification required: " + "; ".join(
-            trigger_reasons
-        )
-        status_entry = change_status(
-            application,
-            CanonicalStatus.pending_admin_review,
-            None,
-            internal_reason[:500],
-            public_reason=DEFAULT_PUBLIC_REASONS[
-                CanonicalStatus.pending_admin_review.value
-            ],
-        )
-        if existing is None:
-            existing = ReviewItem(
-                application_id=application.id, status=ReviewStatus.open.value
-            )
-            db.add(existing)
-            application.review_item = existing
-        existing.run_id = run.id
-        existing.status = ReviewStatus.open.value
-        existing.reasons = list(dict.fromkeys([*trigger_reasons, *reasons]))[:20]
-        existing.priority = 20
-        existing.decision_comment = None
-        existing.decided_by = None
-        existing.decided_at = None
-        if status_entry is not None:
-            notify_status_change(db, application, history=status_entry)
-
-        events = [NotificationEvent.pending_review]
-        if triggers["high_band"] or triggers["duplicate"] or triggers["reuse"]:
-            events.append(NotificationEvent.suspicious_document)
-        if triggers["qr_mismatch"] or triggers["duplicate"] or triggers["reuse"]:
-            events.append(NotificationEvent.verification_failure)
-        emitted: set[NotificationEvent] = set()
-        for event in events:
-            if event in emitted:
-                continue
-            emitted.add(event)
-            notify(event, application, db=db)
-        if any(check.result == Result.mismatch.value for check in checks):
-            notify(NotificationEvent.document_mismatch, application, db=db)
-        return
-
-    status_entry = change_status(
+    sync_decision(
+        db,
         application,
-        CanonicalStatus.pending_admin_review,
-        None,
-        "Checks need a review by a Maatram reviewer.",
+        run,
+        checks,
+        reasons,
+        settings_version=settings_version,
+        settings=settings,
     )
-    if existing is None:
-        existing = ReviewItem(application_id=application.id, status=ReviewStatus.open.value)
-        db.add(existing)
-        application.review_item = existing
-    existing.run_id = run.id
-    existing.status = ReviewStatus.open.value
-    existing.reasons = reasons[:20]
-    existing.priority = 20 if critical else 50
-    existing.decision_comment = None
-    existing.decided_by = None
-    existing.decided_at = None
-    if status_entry is not None:
-        notify_status_change(db, application, history=status_entry)
-    notify(NotificationEvent.pending_review, application, db=db)
-    if any(check.result == Result.mismatch.value for check in checks):
-        notify(NotificationEvent.document_mismatch, application, db=db)
 
 
 def _perform(db: Session, application: Application, run: ValidationRun) -> None:
+    settings_version, settings_values = effective_settings(db)
     checks: list[Check] = []
     reasons: list[str] = []
     extractions = []
@@ -1792,6 +1574,7 @@ def _perform(db: Session, application: Application, run: ValidationRun) -> None:
                 for mark in entered_marks
             ],
             rows,
+            low_confidence=settings_values.get("ocr_confidence_threshold"),
         )
         for check in comparison.checks:
             check.meta = {**(check.meta or {}), **meta}
@@ -1938,7 +1721,14 @@ def _perform(db: Session, application: Application, run: ValidationRun) -> None:
                 )
             )
         checks.extend(_required_field_checks(document, result))
-        checks.extend(_supporting_checks(application, document, result))
+        checks.extend(
+            _supporting_checks(
+                application,
+                document,
+                result,
+                income_limit=settings_values.get("income_limit"),
+            )
+        )
 
     identity_matrix = build_identity_matrix(application, sources)
     checks.extend(_consistency_findings(application, sources))
@@ -2108,7 +1898,15 @@ def _perform(db: Session, application: Application, run: ValidationRun) -> None:
         "documents": document_summaries,
         "authenticity": authenticity_summary,
     }
-    _sync_review(db, application, run, checks, reasons)
+    _sync_review(
+        db,
+        application,
+        run,
+        checks,
+        reasons,
+        settings_version=settings_version,
+        settings=settings_values,
+    )
 
     write_audit(
         db,

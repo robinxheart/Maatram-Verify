@@ -25,8 +25,10 @@ from app.models.validation import Finding, ValidationRun
 from app.schemas.application import (
     AdminAccessEventOut,
     AdminAccessPage,
+    AdminDecisionOut,
     ApplicationList,
     ApplicationOut,
+    DecisionOverrideRequest,
     MarkCorrection,
     ReviewDecision,
 )
@@ -36,10 +38,22 @@ from app.services.access_log import (
     log_document_access,
 )
 from app.services.audit import write_audit
+from app.services.decisions import (
+    appeal_deadline_for,
+    manual_trace_entry,
+    outcome_reasons,
+    override_decision,
+    store_decision,
+)
 from app.services.evaluation import latest_run_summary, run_evaluation
 from app.services.notifications import notify_status_change
 from app.services.redaction import redact_value
-from app.services.status import canonical_status, change_status
+from app.services.settings import effective_settings
+from app.services.status import (
+    IllegalStatusTransition,
+    canonical_status,
+    change_status,
+)
 from app.services.validation import run_validation
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -304,9 +318,11 @@ def _decide_review(
     admin: User,
 ) -> dict:
     item, application = _review_for_decision(db, review_id)
+    settings_version, settings_values = effective_settings(db)
+    safe_comment = str(redact_value(" ".join(payload.comment.split())))
     now = datetime.now(timezone.utc)
     item.status = decision
-    item.decision_comment = payload.comment
+    item.decision_comment = safe_comment
     item.decided_by = admin.id
     item.decided_at = now
     if item.assigned_to is None:
@@ -325,6 +341,24 @@ def _decide_review(
             admin,
             "Application rejected after review.",
         )
+    outcome = (
+        CanonicalStatus.approved.value
+        if decision == ReviewStatus.approved.value
+        else CanonicalStatus.rejected.value
+    )
+    reasons_en, reasons_ta, _ = outcome_reasons(outcome)
+    store_decision(
+        db,
+        application,
+        outcome=outcome,
+        rule_trace=[manual_trace_entry(outcome, rule_id="admin_review")],
+        reasons_en=reasons_en,
+        reasons_ta=reasons_ta,
+        settings_version=settings_version,
+        run_id=item.run_id,
+        decided_by=admin.email,
+        comment=safe_comment,
+    )
     write_audit(
         db,
         action=f"review.{decision}",
@@ -336,12 +370,22 @@ def _decide_review(
         detail={
             "reference": application.reference,
             "run_id": item.run_id,
-            "comment": payload.comment,
+            "comment": safe_comment,
         },
         request=request,
     )
     if status_entry is not None:
-        notify_status_change(db, application, history=status_entry)
+        deadline = (
+            appeal_deadline_for(settings_values)
+            if decision == ReviewStatus.rejected.value
+            else None
+        )
+        notify_status_change(
+            db,
+            application,
+            history=status_entry,
+            appeal_deadline=deadline,
+        )
     db.commit()
     return {
         "id": item.id,
@@ -377,6 +421,54 @@ def reject_review(
     return _decide_review(
         review_id, ReviewStatus.rejected.value, payload, request, db, admin
     )
+
+
+@router.post("/applications/{application_id}/override")
+def override_application_decision(
+    application_id: int,
+    payload: DecisionOverrideRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+) -> dict:
+    application = db.get(Application, application_id)
+    if application is None:
+        raise HTTPException(status_code=404, detail="Application not found.")
+    settings_version, settings_values = effective_settings(db)
+    try:
+        decision, info = override_decision(
+            db,
+            application,
+            outcome=payload.outcome,
+            comment=payload.comment,
+            admin=admin,
+            settings_version=settings_version,
+            settings=settings_values,
+            request=request,
+        )
+    except IllegalStatusTransition as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    db.commit()
+    decision_payload = AdminDecisionOut(
+        id=decision.id,
+        outcome=decision.outcome,
+        reasons_en=decision.reasons_en or [],
+        reasons_ta=decision.reasons_ta or [],
+        created_at=decision.created_at,
+        run_id=decision.run_id,
+        rule_trace=decision.rule_trace or [],
+        settings_version=decision.settings_version,
+        decided_by=decision.decided_by,
+        comment=decision.comment,
+    ).model_dump(mode="json")
+    return {
+        "application_id": application.id,
+        "outcome": decision.outcome,
+        "status": canonical_status(application.status),
+        "previous_status": info["previous_status"],
+        "decision": decision_payload,
+    }
 
 
 @router.patch("/documents/{document_id}/marks/{mark_id}")

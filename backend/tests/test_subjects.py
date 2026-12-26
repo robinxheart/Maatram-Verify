@@ -8,6 +8,8 @@ def test_alias_map_normalises_common_spellings():
     assert normalize_subject("MATHEMATICS").canonical == "Mathematics"
     assert normalize_subject("Eng").canonical == "English"
     assert normalize_subject("Computer Applications").canonical == "Computer Science"
+    assert normalize_subject("Science").canonical == "Science"
+    assert normalize_subject("Social Science").canonical == "Social Science"
 
 
 def test_fuzzy_match_tolerates_ocr_character_noise():

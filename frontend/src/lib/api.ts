@@ -506,6 +506,8 @@ export interface AccuracyAuthenticityTamperRow {
   label: string;
   samples: number;
   detected: number;
+  routed: number;
+  high_band_detected: number;
   indicator_detected: number;
   qr_mismatch_detected: number;
   detection_rate: number;
@@ -516,6 +518,8 @@ export interface AccuracyAuthenticityCleanRow {
   label: string;
   samples: number;
   false_positives: number;
+  routed: number;
+  indicator_flagged: number;
   false_positive_rate: number;
 }
 
@@ -532,6 +536,10 @@ export interface AccuracyAuthenticityIndicatorRow {
   clean_false_positive_rate: number;
   unreliable_count: number;
   unreliable_share: number;
+  note: string;
+  inactive: boolean;
+  inactive_reason: string | null;
+  status: string;
 }
 
 export interface AccuracyAuthenticityWeakSpot {
@@ -549,11 +557,15 @@ export interface AccuracyAuthenticityCase {
   recompressed: boolean;
   score: number | null;
   band: string | null;
+  duplicate: boolean;
+  routed: boolean;
+  route_reasons: string[];
   triggered: string[];
   unreliable: string[];
   qr_status: string | null;
   detected: boolean;
   false_positive: boolean;
+  indicator_flagged: boolean;
   error: string | null;
 }
 
@@ -562,20 +574,26 @@ export interface AccuracyAuthenticitySummary {
   tampered: {
     total: number;
     detected: number;
+    routed: number;
     detection_rate: number;
+    high_band_detected: number;
     indicator_detected: number;
     qr_mismatch_detected: number;
   };
   clean: {
     total: number;
     false_positives: number;
+    routed: number;
     false_positive_rate: number;
     recompressed: {
       total: number;
       false_positives: number;
+      routed: number;
       false_positive_rate: number;
     };
   };
+  clean_routed_target: number;
+  clean_routed_target_met: boolean;
   by_tamper: AccuracyAuthenticityTamperRow[];
   by_clean: AccuracyAuthenticityCleanRow[];
   indicators: AccuracyAuthenticityIndicatorRow[];

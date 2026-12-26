@@ -54,14 +54,17 @@ def main() -> int:
             tampered = authenticity["tampered"]
             clean = authenticity["clean"]
             recompressed = clean["recompressed"]
+            target = authenticity.get("clean_routed_target", 0.10)
             print(
-                "authenticity: "
-                f"tampered detection {_pct(tampered['detection_rate'])} "
-                f"({tampered['detected']}/{tampered['total']}), "
-                f"clean false positives {_pct(clean['false_positive_rate'])} "
-                f"({clean['false_positives']}/{clean['total']}), "
+                "authenticity (routed to review): "
+                f"tampered {_pct(tampered['detection_rate'])} "
+                f"({tampered['routed']}/{tampered['total']}), "
+                f"clean {_pct(clean['false_positive_rate'])} "
+                f"({clean['routed']}/{clean['total']}) "
+                f"target<={_pct(target)} "
+                f"{'met' if authenticity.get('clean_routed_target_met') else 'above target'}, "
                 f"clean recompressed {_pct(recompressed['false_positive_rate'])} "
-                f"({recompressed['false_positives']}/{recompressed['total']}), "
+                f"({recompressed['routed']}/{recompressed['total']}), "
                 f"unreliable indicators {_pct(authenticity['unreliable_share'])}"
             )
             for spot in authenticity.get("weak_spots", []):

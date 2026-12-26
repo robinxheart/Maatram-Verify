@@ -206,6 +206,13 @@ function AuthenticityPanel({
   authenticity: AccuracyAuthenticitySummary;
 }) {
   const { tampered, clean } = authenticity;
+  const recompressed = clean.recompressed;
+  const tamperedRouted = tampered.routed ?? tampered.detected ?? 0;
+  const cleanRouted = clean.routed ?? clean.false_positives ?? 0;
+  const recompressedRouted = recompressed.routed ?? recompressed.false_positives ?? 0;
+  const targetRate = authenticity.clean_routed_target ?? 0.1;
+  const targetMet =
+    authenticity.clean_routed_target_met ?? clean.false_positive_rate <= targetRate;
   return (
     <SectionCard
       title="Authenticity and QR signals"
@@ -218,20 +225,34 @@ function AuthenticityPanel({
     >
       <div className="grid grid-cols-1 gap-px border-b border-line bg-line sm:grid-cols-3">
         <div className="bg-surface px-5 py-4">
-          <p className="label">Tamper detection</p>
+          <p className="label">Tampered routed to review</p>
           <p className="stat-value mt-1">{pct(tampered.detection_rate)}</p>
           <p className="mt-1 text-[11px] leading-relaxed text-muted">
-            {tampered.detected}/{tampered.total} tampered samples flagged · QR mismatch{" "}
-            {tampered.qr_mismatch_detected}
+            {tamperedRouted}/{tampered.total} tampered samples routed · High band{" "}
+            {tampered.high_band_detected ?? 0} · QR mismatch {tampered.qr_mismatch_detected} ·
+            indicator flagged {tampered.indicator_detected ?? 0}
+          </p>
+          <p className="mt-1 text-[11px] leading-relaxed text-muted">
+            Routed by the production rule (High band or QR mismatch); indicator flags are a
+            secondary diagnostic.
           </p>
         </div>
         <div className="bg-surface px-5 py-4">
-          <p className="label">Clean false positives</p>
+          <div className="flex items-start justify-between gap-3">
+            <p className="label">Clean routed to review</p>
+            <span className={`status ${targetMet ? "status-pass" : "status-fail"}`}>
+              <span className="status-mark" aria-hidden="true" />
+              {targetMet ? "Target met" : "Above target"}
+            </span>
+          </div>
           <p className="stat-value mt-1">{pct(clean.false_positive_rate)}</p>
           <p className="mt-1 text-[11px] leading-relaxed text-muted">
-            {clean.false_positives}/{clean.total} clean samples flagged · recompressed{" "}
-            {clean.recompressed.false_positives}/{clean.recompressed.total} (
-            {pct(clean.recompressed.false_positive_rate)})
+            {cleanRouted}/{clean.total} clean samples routed · target ≤ {pct(targetRate)} ·
+            recompressed {recompressedRouted}/{recompressed.total} (
+            {pct(recompressed.false_positive_rate)})
+          </p>
+          <p className="mt-1 text-[11px] leading-relaxed text-muted">
+            A clean sample reaches review only through a false High band or QR mismatch.
           </p>
         </div>
         <div className="bg-surface px-5 py-4">
@@ -247,11 +268,11 @@ function AuthenticityPanel({
         <div className="flex items-baseline justify-between gap-3 px-5 py-3">
           <p className="text-[12px] font-medium">Tampered samples</p>
           <span className="text-[10.5px] text-muted">
-            Any reliable indicator or QR mismatch counts as detected
+            Routed by the production rule (High band or QR mismatch)
           </span>
         </div>
         <div className="overflow-x-auto">
-          <table className="data-table min-w-[560px]">
+          <table className="data-table min-w-[700px]">
             <thead>
               <tr>
                 <th scope="col">Tamper type</th>
@@ -259,13 +280,19 @@ function AuthenticityPanel({
                   Samples
                 </th>
                 <th scope="col" className="text-right">
-                  Detected
+                  Routed
                 </th>
                 <th scope="col" className="text-right">
-                  Detection rate
+                  Routed rate
+                </th>
+                <th scope="col" className="text-right">
+                  High band
                 </th>
                 <th scope="col" className="text-right">
                   QR mismatch
+                </th>
+                <th scope="col" className="text-right">
+                  Indicator flagged
                 </th>
               </tr>
             </thead>
@@ -274,9 +301,11 @@ function AuthenticityPanel({
                 <tr key={row.tamper_type}>
                   <td className="font-medium">{row.label}</td>
                   <td className="num">{row.samples}</td>
-                  <td className="num">{row.detected}</td>
+                  <td className="num">{row.routed ?? row.detected ?? 0}</td>
                   <td className="num">{pct(row.detection_rate)}</td>
+                  <td className="num">{row.high_band_detected ?? 0}</td>
                   <td className="num">{row.qr_mismatch_detected}</td>
+                  <td className="num">{row.indicator_detected ?? 0}</td>
                 </tr>
               ))}
             </tbody>
@@ -288,11 +317,11 @@ function AuthenticityPanel({
         <div className="flex items-baseline justify-between gap-3 px-5 py-3">
           <p className="text-[12px] font-medium">Clean samples</p>
           <span className="text-[10.5px] text-muted">
-            Any reliable indicator flagged counts as a false positive
+            Routed by the production rule counts as a false positive
           </span>
         </div>
         <div className="overflow-x-auto">
-          <table className="data-table min-w-[420px]">
+          <table className="data-table min-w-[520px]">
             <thead>
               <tr>
                 <th scope="col">Clean sample</th>
@@ -300,10 +329,13 @@ function AuthenticityPanel({
                   Samples
                 </th>
                 <th scope="col" className="text-right">
-                  Flagged
+                  Routed
                 </th>
                 <th scope="col" className="text-right">
-                  False-positive rate
+                  Routed rate
+                </th>
+                <th scope="col" className="text-right">
+                  Indicator flagged
                 </th>
               </tr>
             </thead>
@@ -312,8 +344,9 @@ function AuthenticityPanel({
                 <tr key={row.clean_type}>
                   <td className="font-medium">{row.label}</td>
                   <td className="num">{row.samples}</td>
-                  <td className="num">{row.false_positives}</td>
+                  <td className="num">{row.routed ?? row.false_positives ?? 0}</td>
                   <td className="num">{pct(row.false_positive_rate)}</td>
+                  <td className="num">{row.indicator_flagged ?? 0}</td>
                 </tr>
               ))}
             </tbody>
@@ -325,14 +358,15 @@ function AuthenticityPanel({
         <div className="flex items-baseline justify-between gap-3 px-5 py-3">
           <p className="text-[12px] font-medium">Indicators</p>
           <span className="text-[10.5px] text-muted">
-            Derived from the real deterministic validators
+            Secondary diagnostics from the real deterministic validators
           </span>
         </div>
         <div className="overflow-x-auto">
-          <table className="data-table min-w-[620px]">
+          <table className="data-table min-w-[900px]">
             <thead>
               <tr>
                 <th scope="col">Indicator</th>
+                <th scope="col">Status</th>
                 <th scope="col" className="text-right">
                   Tampered hits
                 </th>
@@ -343,27 +377,114 @@ function AuthenticityPanel({
                   Clean flagged
                 </th>
                 <th scope="col" className="text-right">
+                  Reliable (tampered)
+                </th>
+                <th scope="col" className="text-right">
                   Unreliable
                 </th>
               </tr>
             </thead>
             <tbody>
-              {authenticity.indicators.map((row) => (
-                <tr key={row.name}>
-                  <td className="font-medium">{row.label}</td>
-                  <td className="num">
-                    {row.tampered_triggered}/{row.tampered_total}
-                  </td>
-                  <td className="num">{pct(row.tampered_hit_rate)}</td>
-                  <td className="num">
-                    {row.clean_triggered}/{row.clean_total}
-                  </td>
-                  <td className="num">
-                    {row.unreliable_count}/{row.tampered_total + row.clean_total} (
-                    {pct(row.unreliable_share)})
-                  </td>
-                </tr>
-              ))}
+              {authenticity.indicators.map((row) => {
+                const inactive =
+                  row.inactive === true || (row.status ?? "").startsWith("inactive");
+                const status =
+                  row.status || (inactive ? "inactive in the synthetic benchmark" : "active");
+                const reliable = row.tampered_reliable ?? 0;
+                const total = row.tampered_total ?? 0;
+                const cleanTotal = row.clean_total ?? 0;
+                return (
+                  <tr key={row.name}>
+                    <td className="font-medium">{row.label}</td>
+                    <td>
+                      <span
+                        className={`status text-[11px] ${
+                          inactive ? "status-not_available" : "status-pass"
+                        }`}
+                      >
+                        <span className="status-mark" aria-hidden="true" />
+                        {status}
+                      </span>
+                    </td>
+                    <td className="num">
+                      {(row.tampered_triggered ?? 0)}/{total}
+                    </td>
+                    <td className="num">{pct(row.tampered_hit_rate)}</td>
+                    <td className="num">
+                      {(row.clean_triggered ?? 0)}/{cleanTotal}
+                    </td>
+                    <td className="num">
+                      {reliable}/{total}
+                    </td>
+                    <td className="num">
+                      {(row.unreliable_count ?? 0)}/{total + cleanTotal} (
+                      {pct(row.unreliable_share)})
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <div className="border-t border-line px-5 py-4">
+          <p className="text-[12px] font-medium">Calibration notes</p>
+          <ul className="mt-2 grid gap-1.5 text-[11.5px] leading-relaxed text-muted">
+            {authenticity.indicators.map((row) => (
+              <li key={row.name}>
+                <span className="font-medium text-ink-soft">{row.label}</span>
+                <span>
+                  {" "}
+                  ({row.status || (row.inactive ? "inactive in the synthetic benchmark" : "active")}) ·{" "}
+                  {row.note || row.inactive_reason || "No calibration note recorded."}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+
+      <div className="border-b border-line">
+        <div className="flex items-baseline justify-between gap-3 px-5 py-3">
+          <p className="text-[12px] font-medium">Per-sample results</p>
+          <span className="text-[10.5px] text-muted">
+            {authenticity.cases.length} samples · routed = High band or QR mismatch
+          </span>
+        </div>
+        <div className="max-h-[420px] overflow-auto">
+          <table className="data-table min-w-[920px]">
+            <thead>
+              <tr>
+                <th scope="col">Sample</th>
+                <th scope="col">Group</th>
+                <th scope="col">Kind</th>
+                <th scope="col" className="text-right">
+                  Score
+                </th>
+                <th scope="col">Band</th>
+                <th scope="col">Routed</th>
+                <th scope="col">Route reasons</th>
+                <th scope="col">Indicators triggered</th>
+                <th scope="col">QR</th>
+              </tr>
+            </thead>
+            <tbody>
+              {authenticity.cases.map((item) => {
+                const routeReasons = item.route_reasons ?? [];
+                const triggered = item.triggered ?? [];
+                return (
+                  <tr key={item.id}>
+                    <td className="mono text-[11.5px]">{item.id}</td>
+                    <td>{item.tamper_type || item.clean_type || item.label}</td>
+                    <td>{item.kind || "-"}</td>
+                    <td className="num">{item.score ?? "n/a"}</td>
+                    <td>{item.band || "-"}</td>
+                    <td>{item.routed ? "yes" : "no"}</td>
+                    <td>{routeReasons.length ? routeReasons.join(", ") : "-"}</td>
+                    <td>{triggered.length ? triggered.join(", ") : "-"}</td>
+                    <td className="mono text-[11.5px]">{item.qr_status || "-"}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -375,7 +496,10 @@ function AuthenticityPanel({
           <ul className="mt-2 grid gap-1.5 text-[11.5px] leading-relaxed text-muted">
             {authenticity.weak_spots.map((spot, index) => (
               <li key={`${spot.kind}-${spot.label}-${index}`}>
-                <span className="font-medium text-ink-soft">{spot.label}</span>
+                <span className="mono text-[10.5px] uppercase text-muted">
+                  {(spot.kind ?? "weak_spot").replace(/_/g, " ")}
+                </span>{" "}
+                · <span className="font-medium text-ink-soft">{spot.label}</span>
                 <span> · {spot.detail}</span>
               </li>
             ))}

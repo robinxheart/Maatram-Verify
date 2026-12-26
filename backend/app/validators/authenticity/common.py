@@ -24,6 +24,10 @@ RESULT_KEYS = (
 ImageSource = Image.Image | bytes | bytearray | memoryview | str | Path
 
 
+class ImageLimitError(ValueError):
+    """Raised when a source exceeds the configured analysis pixel cap."""
+
+
 def make_result(
     name: str,
     *,
@@ -73,6 +77,20 @@ def max_dimension() -> int:
     return int(rules()["authenticity"]["max_dimension"])
 
 
+def max_pixels() -> int:
+    return int(rules()["authenticity"]["max_pixels"])
+
+
+def _check_pixel_limit(width: int, height: int) -> None:
+    limit = max_pixels()
+    pixels = int(width) * int(height)
+    if limit > 0 and pixels > limit:
+        raise ImageLimitError(
+            f"image has {pixels} pixels, above the configured analysis "
+            f"limit of {limit}"
+        )
+
+
 def _jpeg_quant_mean(quantization: Mapping[int, Any] | None) -> float | None:
     if not quantization:
         return None
@@ -115,6 +133,7 @@ def _decode_image(data: bytes) -> tuple[Image.Image, dict[str, Any]]:
         }
     with Image.open(io.BytesIO(data)) as opened:
         image_format = str(opened.format or "").upper()
+        _check_pixel_limit(opened.width, opened.height)
         quantization = opened.quantization if image_format == "JPEG" else None
         quant_mean = _jpeg_quant_mean(quantization)
         opened.load()
@@ -131,6 +150,7 @@ def load_rgb(source: ImageSource) -> tuple[Image.Image, dict[str, Any]]:
 
     if isinstance(source, Image.Image):
         image_format = str(getattr(source, "format", "") or "").upper()
+        _check_pixel_limit(source.width, source.height)
         quantization = getattr(source, "quantization", None)
         meta = {
             "format": image_format,
@@ -147,6 +167,7 @@ def load_rgb(source: ImageSource) -> tuple[Image.Image, dict[str, Any]]:
     else:
         raise TypeError("Unsupported image source; pass a PIL image, bytes or path.")
 
+    _check_pixel_limit(image.width, image.height)
     limit = max_dimension()
     if max(image.size) > limit:
         ratio = limit / max(image.size)

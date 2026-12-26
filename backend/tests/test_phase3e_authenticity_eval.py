@@ -14,17 +14,18 @@ from app.ocr.extract import extract_document
 from app.services import authenticity, evaluation, synthetic
 
 AUTH_TAMPER_COUNTS = {
-    "edited_mark": 2,
-    "changed_name": 2,
-    "spliced_photo": 2,
-    "copy_moved_region": 2,
-    "resaved_screenshot": 2,
-    "wrong_qr": 2,
+    "edited_mark": 5,
+    "changed_name": 5,
+    "spliced_photo": 5,
+    "copy_moved_region": 5,
+    "resaved_screenshot": 5,
+    "wrong_qr": 5,
 }
 AUTH_CLEAN_COUNTS = {
-    "clean_scan": 4,
-    "clean_recompressed": 2,
-    "clean_rotated": 2,
+    "clean_scan": 10,
+    "clean_phone": 8,
+    "clean_recompressed": 6,
+    "clean_rotated": 6,
 }
 
 
@@ -58,11 +59,11 @@ def test_authenticity_fixture_has_expected_tampered_and_clean_samples(
 ):
     root, samples, seed = authenticity_fixture
 
-    assert len(samples) == 20
+    assert len(samples) == 60
     tampered = [sample for sample in samples if sample["label"] == "tampered"]
     clean = [sample for sample in samples if sample["label"] == "clean"]
-    assert len(tampered) == 12
-    assert len(clean) == 8
+    assert len(tampered) == 30
+    assert len(clean) == 30
     assert Counter(sample["tamper_type"] for sample in tampered) == AUTH_TAMPER_COUNTS
     assert Counter(sample["clean_type"] for sample in clean) == AUTH_CLEAN_COUNTS
     assert {sample["kind"] for sample in samples} == {
@@ -70,12 +71,24 @@ def test_authenticity_fixture_has_expected_tampered_and_clean_samples(
         "aadhaar",
         "income_certificate",
         "community_certificate",
+        "first_graduate_certificate",
     }
 
     recompressed = [sample for sample in clean if sample["recompressed"]]
-    assert len(recompressed) == 2
+    assert len(recompressed) == 6
     assert {sample["clean_type"] for sample in recompressed} == {
         "clean_recompressed"
+    }
+    phone = [sample for sample in clean if sample["clean_type"] == "clean_phone"]
+    assert len(phone) == 8
+    assert {sample["mime"] for sample in phone} == {"image/jpeg"}
+    assert {sample["id"] for sample in clean if sample["clean_type"] == "clean_rotated"} == {
+        "clean-rotated-marksheet",
+        "clean-rotated-certificate",
+        "clean-rotated-marksheet-wide",
+        "clean-rotated-marksheet-narrow",
+        "clean-rotated-income-certificate",
+        "clean-rotated-community-certificate",
     }
 
     for sample in samples:
@@ -85,7 +98,7 @@ def test_authenticity_fixture_has_expected_tampered_and_clean_samples(
         if sample["mime"] == "image/jpeg":
             assert path.suffix == ".jpg"
             assert (
-                sample.get("clean_type") == "clean_recompressed"
+                sample.get("clean_type") in {"clean_recompressed", "clean_phone"}
                 or sample.get("tamper_type") == "resaved_screenshot"
             )
         else:
@@ -118,7 +131,7 @@ def test_authenticity_fixture_has_expected_tampered_and_clean_samples(
     ground_truth = json.loads(ground_truth_text)
     assert ground_truth["dataset"] == "synthetic-v2"
     assert ground_truth["seed"] == seed
-    assert ground_truth["counts"] == {"total": 20, "tampered": 12, "clean": 8}
+    assert ground_truth["counts"] == {"total": 60, "tampered": 30, "clean": 30}
     assert ground_truth["samples"] == samples
     assert not re.search(r"(?<!\d)\d{12}(?!\d)", ground_truth_text)
     assert "aadhaar_number" not in ground_truth_text
@@ -138,8 +151,8 @@ def test_wrong_qr_and_clean_aadhaar_qr_statuses(authenticity_fixture):
     root, samples, _ = authenticity_fixture
     by_id = {sample["id"]: sample for sample in samples}
 
-    for slug in ("tamper-wrong-qr-1", "tamper-wrong-qr-2"):
-        sample = by_id[slug]
+    for index in range(1, 6):
+        sample = by_id[f"tamper-wrong-qr-{index}"]
         extraction = extract_document(
             (root / sample["file"]).read_bytes(),
             sample["mime"],
@@ -268,28 +281,41 @@ def test_score_authenticity_reports_detection_false_positives_and_weak_spots(
     assert result["tampered"] == {
         "total": 2,
         "detected": 2,
+        "routed": 2,
         "detection_rate": 1.0,
+        "high_band_detected": 1,
         "indicator_detected": 1,
         "qr_mismatch_detected": 1,
     }
     assert result["clean"] == {
         "total": 2,
-        "false_positives": 1,
-        "false_positive_rate": 0.5,
+        "false_positives": 0,
+        "routed": 0,
+        "false_positive_rate": 0.0,
         "recompressed": {
             "total": 1,
-            "false_positives": 1,
-            "false_positive_rate": 1.0,
+            "false_positives": 0,
+            "routed": 0,
+            "false_positive_rate": 0.0,
         },
     }
+    assert result["clean_routed_target"] == pytest.approx(0.10)
+    assert result["clean_routed_target_met"] is True
 
     tamper_rows = {row["tamper_type"]: row for row in result["by_tamper"]}
     assert tamper_rows["edited_mark"]["label"] == "Edited mark digit"
+    assert tamper_rows["edited_mark"]["routed"] == 1
     assert tamper_rows["edited_mark"]["detected"] == 1
+    assert tamper_rows["edited_mark"]["high_band_detected"] == 1
+    assert tamper_rows["edited_mark"]["indicator_detected"] == 1
+    assert tamper_rows["wrong_qr"]["routed"] == 1
     assert tamper_rows["wrong_qr"]["qr_mismatch_detected"] == 1
     clean_rows = {row["clean_type"]: row for row in result["by_clean"]}
-    assert clean_rows["clean_recompressed"]["false_positives"] == 1
+    assert clean_rows["clean_recompressed"]["false_positives"] == 0
+    assert clean_rows["clean_recompressed"]["routed"] == 0
+    assert clean_rows["clean_recompressed"]["indicator_flagged"] == 1
     assert clean_rows["clean_scan"]["false_positives"] == 0
+    assert clean_rows["clean_scan"]["indicator_flagged"] == 0
 
     indicators = {row["name"]: row for row in result["indicators"]}
     metadata = indicators["metadata"]
@@ -297,46 +323,70 @@ def test_score_authenticity_reports_detection_false_positives_and_weak_spots(
     assert metadata["tampered_hit_rate"] == 0.5
     assert metadata["clean_triggered"] == 0
     assert metadata["unreliable_count"] == 0
+    assert metadata["inactive"] is False
+    assert metadata["status"] == "active"
     ela = indicators["ela"]
     assert ela["tampered_triggered"] == 1
     assert ela["clean_triggered"] == 1
     assert ela["clean_false_positive_rate"] == 0.5
+    assert ela["status"] == "active"
     noise = indicators["noise_inconsistency"]
     assert noise["tampered_reliable"] == 1
     assert noise["tampered_triggered"] == 0
     assert noise["unreliable_count"] == 1
     assert noise["unreliable_share"] == 0.25
+    assert noise["inactive"] is True
+    assert noise["status"] == "inactive in the synthetic benchmark"
+    assert noise["inactive_reason"]
+    assert noise["note"]
 
     evaluations = len(_indicator_names()) * 4
     assert result["unreliable_share"] == round(1 / evaluations, 4)
 
     weak_kinds = {(spot["kind"], spot["label"]) for spot in result["weak_spots"]}
-    assert ("clean_false_positive", "Clean recompressed") in weak_kinds
-    assert ("indicator_no_tamper_hits", "Noise consistency") in weak_kinds
-    assert ("indicator_no_tamper_hits", "Copy-move region") in weak_kinds
+    assert ("indicator_inactive", "Noise consistency") in weak_kinds
+    assert ("indicator_inactive", "Copy-move region") in weak_kinds
+    assert ("indicator_inactive", "Text consistency") in weak_kinds
+    assert ("indicator_inactive", "Photo manipulation") in weak_kinds
     assert ("unreliable_indicator", "Noise consistency") in weak_kinds
+    assert ("clean_indicator_flagged", "Clean recompressed") in weak_kinds
     assert not any(spot["kind"] == "missed_tamper" for spot in result["weak_spots"])
+    assert not any(spot["kind"] == "clean_false_positive" for spot in result["weak_spots"])
 
     cases = {case["id"]: case for case in result["cases"]}
     assert cases["tamper-1"]["detected"] is True
+    assert cases["tamper-1"]["routed"] is True
+    assert cases["tamper-1"]["route_reasons"] == ["high_band"]
+    assert cases["tamper-1"]["duplicate"] is False
+    assert cases["tamper-1"]["indicator_flagged"] is True
     assert cases["tamper-1"]["score"] == 78
     assert cases["tamper-1"]["band"] == "high"
     assert cases["tamper-1"]["triggered"] == ["metadata", "ela"]
     assert cases["tamper-1"]["unreliable"] == ["noise_inconsistency"]
     assert cases["tamper-2"]["detected"] is True
+    assert cases["tamper-2"]["routed"] is True
+    assert cases["tamper-2"]["route_reasons"] == ["qr_mismatch"]
+    assert cases["tamper-2"]["indicator_flagged"] is False
     assert cases["tamper-2"]["triggered"] == []
     assert cases["tamper-2"]["qr_status"] == "mismatch"
-    assert cases["clean-1"]["false_positive"] is True
+    assert cases["clean-1"]["false_positive"] is False
+    assert cases["clean-1"]["routed"] is False
+    assert cases["clean-1"]["route_reasons"] == []
+    assert cases["clean-1"]["indicator_flagged"] is True
     assert cases["clean-1"]["recompressed"] is True
     assert cases["clean-2"]["false_positive"] is False
+    assert cases["clean-2"]["routed"] is False
     assert result["errors"] == []
 
     markdown = "\n".join(evaluation._authenticity_markdown(result))
     assert "## Authenticity and QR signals" in markdown
+    assert "### Per-sample results" in markdown
+    assert "inactive in the synthetic benchmark" in markdown
     assert "Weak spots (reported, not tuned away)" in markdown
     assert "Honest limitation" in markdown
     assert "Clean recompressed" in markdown
     assert "25.0%" in markdown
+    assert "clean-1" in markdown
 
 
 def test_score_authenticity_handles_missing_samples():
@@ -386,5 +436,6 @@ def test_evaluate_dataset_only_adds_authenticity_when_samples_exist(
     assert summary["authenticity"]["samples"] == 1
     assert summary["authenticity"]["clean"]["false_positive_rate"] == 0.0
     assert summary["authenticity"]["tampered"]["detection_rate"] == 0.0
+    assert summary["authenticity"]["clean_routed_target_met"] is True
     assert "## Authenticity and QR signals" in markdown
     assert "Honest limitation" in markdown

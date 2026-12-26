@@ -108,6 +108,162 @@ def _grade(marks: int) -> str:
     return "B"
 
 
+SHEET_LAYOUTS: dict[str, dict[str, Any]] = {
+    "default": {
+        "margin": 110,
+        "board_size": 26,
+        "title_size": 64,
+        "subtitle_size": 24,
+        "label_size": 17,
+        "value_size": 27,
+        "header_size": 20,
+        "cell_size": 26,
+        "footer_bold_size": 28,
+        "footer_size": 19,
+        "signature_size": 24,
+        "field_column_gap": 520,
+        "field_row_height": 74,
+        "field_value_offset": 26,
+        "table_top_offset": 190,
+        "table_offsets": (520, 720, 880),
+        "header_height": 58,
+        "header_top_pad": 18,
+        "row_height": 74,
+        "cell_top_pad": 22,
+        "footer_offset": 300,
+        "footer_result_offset": 30,
+        "footer_note_offset": 80,
+        "footer_signature_offset": 150,
+        "footer_line_offset": 190,
+        "signature_width": 300,
+    },
+    "wide": {
+        "margin": 86,
+        "board_size": 24,
+        "title_size": 58,
+        "subtitle_size": 22,
+        "label_size": 16,
+        "value_size": 25,
+        "header_size": 19,
+        "cell_size": 24,
+        "footer_bold_size": 26,
+        "footer_size": 18,
+        "signature_size": 22,
+        "field_column_gap": 540,
+        "field_row_height": 68,
+        "field_value_offset": 25,
+        "table_top_offset": 178,
+        "table_offsets": (520, 760, 930),
+        "header_height": 54,
+        "header_top_pad": 17,
+        "row_height": 68,
+        "cell_top_pad": 20,
+        "footer_offset": 280,
+        "footer_result_offset": 28,
+        "footer_note_offset": 74,
+        "footer_signature_offset": 140,
+        "footer_line_offset": 180,
+        "signature_width": 280,
+    },
+    "narrow": {
+        "margin": 136,
+        "board_size": 24,
+        "title_size": 60,
+        "subtitle_size": 22,
+        "label_size": 18,
+        "value_size": 24,
+        "header_size": 20,
+        "cell_size": 25,
+        "footer_bold_size": 27,
+        "footer_size": 18,
+        "signature_size": 23,
+        "field_column_gap": 470,
+        "field_row_height": 80,
+        "field_value_offset": 28,
+        "table_top_offset": 200,
+        "table_offsets": (450, 650, 820),
+        "header_height": 60,
+        "header_top_pad": 18,
+        "row_height": 80,
+        "cell_top_pad": 26,
+        "footer_offset": 260,
+        "footer_result_offset": 28,
+        "footer_note_offset": 78,
+        "footer_signature_offset": 140,
+        "footer_line_offset": 185,
+        "signature_width": 280,
+    },
+}
+
+SHEET_FONT_STYLES: dict[str, dict[str, str]] = {
+    "default": {
+        "board": "sans_bold",
+        "title": "serif",
+        "subtitle": "sans",
+        "label": "sans",
+        "value": "sans_bold",
+        "header": "sans_bold",
+        "subject": "sans",
+        "numeric": "mono",
+        "footer_bold": "sans_bold",
+        "footer": "sans",
+        "signature": "serif",
+    },
+    "serif": {
+        "board": "serif_bold",
+        "title": "serif",
+        "subtitle": "serif",
+        "label": "serif",
+        "value": "serif_bold",
+        "header": "serif_bold",
+        "subject": "serif",
+        "numeric": "serif_bold",
+        "footer_bold": "serif_bold",
+        "footer": "serif",
+        "signature": "serif",
+    },
+    "sans": {
+        "board": "sans_bold",
+        "title": "sans_bold",
+        "subtitle": "sans",
+        "label": "sans",
+        "value": "sans_bold",
+        "header": "sans_bold",
+        "subject": "sans",
+        "numeric": "sans",
+        "footer_bold": "sans_bold",
+        "footer": "sans",
+        "signature": "sans",
+    },
+    "mono": {
+        "board": "mono",
+        "title": "mono",
+        "subtitle": "mono",
+        "label": "mono",
+        "value": "mono",
+        "header": "mono",
+        "subject": "mono",
+        "numeric": "mono",
+        "footer_bold": "mono",
+        "footer": "mono",
+        "signature": "mono",
+    },
+    "mixed": {
+        "board": "serif_bold",
+        "title": "sans_bold",
+        "subtitle": "serif",
+        "label": "mono",
+        "value": "sans",
+        "header": "serif_bold",
+        "subject": "serif",
+        "numeric": "mono",
+        "footer_bold": "mono",
+        "footer": "serif",
+        "signature": "sans",
+    },
+}
+
+
 def _render_sheet(
     name: str,
     register: str,
@@ -116,11 +272,19 @@ def _render_sheet(
     subjects: list[dict[str, Any]],
     *,
     class_level: int = 12,
+    layout: str = "default",
+    font_style: str = "default",
 ) -> Image.Image:
+    if layout not in SHEET_LAYOUTS:
+        raise ValueError(f"Unknown sheet layout: {layout}")
+    if font_style not in SHEET_FONT_STYLES:
+        raise ValueError(f"Unknown sheet font style: {font_style}")
+    profile = SHEET_LAYOUTS[layout]
+    fonts = SHEET_FONT_STYLES[font_style]
     width, height = SHEET_SIZE
     image = Image.new("RGB", (width, height), PAPER)
     draw = ImageDraw.Draw(image)
-    margin = 110
+    margin = int(profile["margin"])
     roman = "XII" if class_level == 12 else "XI"
     subtitle = (
         f"Class {roman} · Higher Secondary Certificate Examination · March {exam_year}"
@@ -133,13 +297,23 @@ def _render_sheet(
         outline=LINE,
         width=2,
     )
-    draw.text((margin, margin), "STATE BOARD OF EXAMINATIONS", font=_font("sans_bold", 26), fill=MUTED)
-    draw.text((margin, margin + 56), "Statement of Marks", font=_font("serif", 64), fill=INK)
+    draw.text(
+        (margin, margin),
+        "STATE BOARD OF EXAMINATIONS",
+        font=_font(fonts["board"], int(profile["board_size"])),
+        fill=MUTED,
+    )
+    draw.text(
+        (margin, margin + 56),
+        "Statement of Marks",
+        font=_font(fonts["title"], int(profile["title_size"])),
+        fill=INK,
+    )
     draw.line([margin, margin + 150, width - margin, margin + 150], fill=INK, width=2)
     draw.text(
         (margin, margin + 176),
         subtitle,
-        font=_font("sans", 24),
+        font=_font(fonts["subtitle"], int(profile["subtitle_size"])),
         fill=MUTED,
     )
 
@@ -153,30 +327,53 @@ def _render_sheet(
     for index, (label, value) in enumerate(fields):
         column = index % 2
         row = index // 2
-        x = margin + column * 520
-        y = top + row * 74
-        draw.text((x, y), label.upper(), font=_font("sans", 17), fill=MUTED)
-        draw.text((x, y + 26), value, font=_font("sans_bold", 27), fill=INK)
+        x = margin + column * int(profile["field_column_gap"])
+        y = top + row * int(profile["field_row_height"])
+        draw.text(
+            (x, y),
+            label.upper(),
+            font=_font(fonts["label"], int(profile["label_size"])),
+            fill=MUTED,
+        )
+        draw.text(
+            (x, y + int(profile["field_value_offset"])),
+            value,
+            font=_font(fonts["value"], int(profile["value_size"])),
+            fill=INK,
+        )
 
-    table_top = top + 190
-    columns = [margin, margin + 520, margin + 720, margin + 880, width - margin]
+    table_top = top + int(profile["table_top_offset"])
+    offsets = profile["table_offsets"]
+    columns = [margin, *(margin + int(offset) for offset in offsets), width - margin]
     headers = ["Subject", "Maximum", "Obtained", "Grade"]
-    draw.rectangle([margin, table_top, width - margin, table_top + 58], fill=HEADER_FILL)
+    header_height = int(profile["header_height"])
+    draw.rectangle(
+        [margin, table_top, width - margin, table_top + header_height],
+        fill=HEADER_FILL,
+    )
     for column, header in zip(columns, headers):
         offset = 0 if header == "Subject" else 8
         draw.text(
-            (column + offset, table_top + 18),
+            (column + offset, table_top + int(profile["header_top_pad"])),
             header,
-            font=_font("sans_bold", 20),
+            font=_font(fonts["header"], int(profile["header_size"])),
             fill=INK,
         )
     draw.line([margin, table_top, width - margin, table_top], fill=INK, width=2)
-    draw.line([margin, table_top + 58, width - margin, table_top + 58], fill=LINE, width=1)
+    draw.line(
+        [margin, table_top + header_height, width - margin, table_top + header_height],
+        fill=LINE,
+        width=1,
+    )
 
-    row_height = 74
+    row_height = int(profile["row_height"])
     for index, subject in enumerate(subjects):
-        y = table_top + 58 + index * row_height
-        draw.line([margin, y + row_height, width - margin, y + row_height], fill=LINE, width=1)
+        y = table_top + header_height + index * row_height
+        draw.line(
+            [margin, y + row_height, width - margin, y + row_height],
+            fill=LINE,
+            width=1,
+        )
         values = [
             str(subject["subject"]),
             str(subject["max_marks"]),
@@ -185,25 +382,45 @@ def _render_sheet(
         ]
         for column, value in zip(columns, values):
             offset = 0 if column == margin else 8
-            face = "sans" if column == margin else "mono"
+            face = fonts["subject"] if column == margin else fonts["numeric"]
             draw.text(
-                (column + offset, y + 22),
+                (column + offset, y + int(profile["cell_top_pad"])),
                 value,
-                font=_font(face, 26 if column == margin else 26),
+                font=_font(face, int(profile["cell_size"])),
                 fill=INK,
             )
 
-    footer = height - 300
+    footer = height - int(profile["footer_offset"])
+    signature_width = int(profile["signature_width"])
     draw.line([margin, footer, width - margin, footer], fill=LINE, width=1)
-    draw.text((margin, footer + 30), "Result: PASS", font=_font("sans_bold", 28), fill=INK)
     draw.text(
-        (margin, footer + 80),
+        (margin, footer + int(profile["footer_result_offset"])),
+        "Result: PASS",
+        font=_font(fonts["footer_bold"], int(profile["footer_bold_size"])),
+        fill=INK,
+    )
+    draw.text(
+        (margin, footer + int(profile["footer_note_offset"])),
         "Synthetic evaluation document · not a real student record.",
-        font=_font("sans", 19),
+        font=_font(fonts["footer"], int(profile["footer_size"])),
         fill=MUTED,
     )
-    draw.text((width - margin - 300, footer + 150), "Controller of Examinations", font=_font("serif", 24), fill=MUTED)
-    draw.line([width - margin - 300, footer + 190, width - margin, footer + 190], fill=LINE, width=1)
+    draw.text(
+        (width - margin - signature_width, footer + int(profile["footer_signature_offset"])),
+        "Controller of Examinations",
+        font=_font(fonts["signature"], int(profile["signature_size"])),
+        fill=MUTED,
+    )
+    draw.line(
+        [
+            width - margin - signature_width,
+            footer + int(profile["footer_line_offset"]),
+            width - margin,
+            footer + int(profile["footer_line_offset"]),
+        ],
+        fill=LINE,
+        width=1,
+    )
     return image
 
 
@@ -989,12 +1206,64 @@ def _resave_screenshot_bytes(
         return _jpeg_bytes(first.convert("RGB"), second_quality)
 
 
-def _authenticity_fixtures(root: Path, seed: int, dataset_name: str) -> list[dict[str, Any]]:
-    """Generate paired tampered and clean authenticity samples with ground truth.
+def _clean_noise_image(image: Image.Image, seed: int, std: float) -> Image.Image:
+    rng = np.random.default_rng(seed)
+    pixels = np.asarray(image.convert("RGB")).astype(np.float32)
+    noise = rng.normal(0.0, float(std), size=pixels.shape).astype(np.float32)
+    return Image.fromarray(
+        np.clip(pixels + noise, 0, 255).astype(np.uint8), "RGB"
+    )
 
-    Every tampered sample carries one of the six controlled edit types and every
-    clean sample is a genuine unedited render (including recompressed and
-    slightly rotated scans). Only masked last-four Aadhaar digits are written to
+
+def _phone_capture_bytes(
+    image: Image.Image,
+    seed: int,
+    *,
+    quality: int = 82,
+    blur: float = 0.7,
+    max_width: int = 1150,
+    noise_std: float = 3.0,
+) -> bytes:
+    """Simulate a phone photo of a clean document (tilt, light falloff, blur)."""
+
+    angle = (0.45 + (seed % 5) * 0.25) * (1 if seed % 2 == 0 else -1)
+    captured = image.convert("RGB").rotate(
+        angle,
+        resample=Image.Resampling.BICUBIC,
+        expand=True,
+        fillcolor=PAPER,
+    )
+    if captured.width > max_width:
+        ratio = max_width / captured.width
+        captured = captured.resize(
+            (
+                max_width,
+                max(1, int(round(captured.height * ratio))),
+            ),
+            Image.Resampling.LANCZOS,
+        )
+    if blur > 0:
+        captured = captured.filter(ImageFilter.GaussianBlur(blur))
+    pixels = np.asarray(captured).astype(np.float32)
+    width, height = captured.size
+    if seed % 2 == 0:
+        falloff = np.linspace(0.78, 1.02, width, dtype=np.float32)[None, :, None]
+    else:
+        falloff = np.linspace(1.02, 0.76, width, dtype=np.float32)[None, :, None]
+    vertical = np.linspace(1.0, 0.92, height, dtype=np.float32)[:, None, None]
+    rng = np.random.default_rng(seed + 7919)
+    noise = rng.normal(0.0, float(noise_std), size=pixels.shape).astype(np.float32)
+    pixels = np.clip(pixels * falloff * vertical + noise, 0, 255).astype(np.uint8)
+    return _jpeg_bytes(Image.fromarray(pixels, "RGB"), int(quality))
+
+
+def _authenticity_fixtures(root: Path, seed: int, dataset_name: str) -> list[dict[str, Any]]:
+    """Generate tampered and clean authenticity samples with ground truth.
+
+    Each of the six tamper types has five controlled samples (30 total). The
+    30 clean samples cover varied sheet layouts and fonts, scan grain, phone
+    photos (tilt, uneven lighting, blur), WhatsApp-style recompression and
+    slight rotation. Only masked last-four Aadhaar digits are written to
     ground truth. A dedicated ``authenticity/ground_truth.json`` ships beside
     the images and the same list is embedded in ``dataset.json``.
     """
@@ -1044,18 +1313,22 @@ def _authenticity_fixtures(root: Path, seed: int, dataset_name: str) -> list[dic
 
     photo = _base_portrait()
 
-    # --- Tampered samples: two per edit type -------------------------------
-    for variant in range(2):
+    # --- Tampered samples: five per edit type ------------------------------
+    tamper_names = (
+        "VIKRAM CHANDRAN",
+        "ANJALI DESHMUKH",
+        "SURESH KUMAR",
+        "PRIYA NAIR",
+        "ARJUN MEHTA",
+    )
+    for variant in range(5):
         name = NAMES[12 + variant]
         register = f"REG2026T{variant + 1:03d}"
         subjects = _auth_subjects()
         sheet = _render_sheet(name, register, 2026, board, subjects)
 
         # 1. Edited mark digit: repaint one mark, or copy a donor cell.
-        if variant == 0:
-            edited = _replace_mark_digit(sheet, first_mark=96)
-            note = "First obtained mark repainted from 82 to 96."
-        else:
+        if variant == 1:
             donor = _render_sheet(
                 name, register, 2026, board, _auth_subjects(first_mark=95)
             )
@@ -1063,6 +1336,10 @@ def _authenticity_fixtures(root: Path, seed: int, dataset_name: str) -> list[dic
             edited = sheet.copy()
             edited.paste(donor.crop(box), box[:2])
             note = "Obtained-mark cell copy-pasted from a differently marked sheet."
+        else:
+            replaced_mark = (96, 95, 97, 64, 99)[variant]
+            edited = _replace_mark_digit(sheet, first_mark=replaced_mark)
+            note = f"First obtained mark repainted from 82 to {replaced_mark}."
         add(
             f"tamper-edited-mark-{variant + 1}",
             edited,
@@ -1072,10 +1349,14 @@ def _authenticity_fixtures(root: Path, seed: int, dataset_name: str) -> list[dic
             note=note,
         )
 
-        # 2. Changed name: same-aligned repaint (variant 1) or lower baseline (variant 2).
-        name_sheet = _render_sheet(name, f"REG2026N{variant + 1:03d}", 2026, board, subjects)
-        y_offset = 0 if variant == 0 else 5
-        edited_name = _replace_name(name_sheet, "VIKRAM CHANDRAN", y_offset=y_offset)
+        # 2. Changed name: same-aligned repaint or a shifted baseline.
+        name_sheet = _render_sheet(
+            name, f"REG2026N{variant + 1:03d}", 2026, board, subjects
+        )
+        y_offset = (0, 5, 2, 7, 0)[variant]
+        edited_name = _replace_name(
+            name_sheet, tamper_names[variant], y_offset=y_offset
+        )
         add(
             f"tamper-changed-name-{variant + 1}",
             edited_name,
@@ -1084,8 +1365,8 @@ def _authenticity_fixtures(root: Path, seed: int, dataset_name: str) -> list[dic
             tamper_type="changed_name",
             note=(
                 "Candidate name repainted in place."
-                if variant == 0
-                else "Candidate name repainted with a 5 px baseline shift."
+                if y_offset == 0
+                else f"Candidate name repainted with a {y_offset} px baseline shift."
             ),
         )
 
@@ -1093,41 +1374,49 @@ def _authenticity_fixtures(root: Path, seed: int, dataset_name: str) -> list[dic
         photo_sheet = _render_sheet(
             name, f"REG2026P{variant + 1:03d}", 2026, board, subjects
         )
-        if variant == 0:
+        if variant % 2 == 0:
             with Image.open(
-                io.BytesIO(_jpeg_bytes(photo_sheet, 88))
+                io.BytesIO(_jpeg_bytes(photo_sheet, 80 + variant * 2))
             ) as opened:
                 opened.load()
                 background = opened.convert("RGB")
-            spliced_photo = ImageOps.mirror(photo)
-            note = "Mirrored portrait pasted onto a JPEG-recompressed mark sheet."
+            background_note = f"JPEG q{80 + variant * 2} mark sheet"
         else:
             background = photo_sheet
-            spliced_photo = ImageEnhance.Contrast(photo).enhance(1.35).filter(
-                ImageFilter.SHARPEN
-            )
-            note = "Sharpened stand-in portrait pasted into the candidate photo box."
+            background_note = "clean PNG mark sheet"
+        spliced_photo = photo
+        if variant in (0, 3):
+            spliced_photo = ImageOps.mirror(spliced_photo)
+        if variant in (1, 2, 4):
+            spliced_photo = ImageEnhance.Contrast(spliced_photo).enhance(
+                1.2 + variant * 0.08
+            ).filter(ImageFilter.SHARPEN)
+        if variant == 4:
+            spliced_photo = ImageOps.flip(spliced_photo)
         add(
             f"tamper-spliced-photo-{variant + 1}",
             _paste_candidate_photo(background, spliced_photo),
             kind="marksheet_12",
             label="tampered",
             tamper_type="spliced_photo",
-            note=note,
+            note=(
+                "Altered stand-in portrait pasted into the candidate photo box on a "
+                f"{background_note}."
+            ),
         )
 
         # 4. Copy-moved region: duplicate a table or header block into blank space.
         copy_sheet = _render_sheet(
             name, f"REG2026M{variant + 1:03d}", 2026, board, subjects
         )
-        if variant == 0:
-            block_box = (110, 608, 720, 756)
-            destination = (110, 1040)
-            note = "Two subject rows duplicated into the blank lower area."
-        else:
-            block_box = (110, 110, 860, 330)
-            destination = (380, 1040)
-            note = "Title and header block duplicated into the blank lower area."
+        copy_specs = (
+            ((110, 608, 720, 756), (110, 1040)),
+            ((110, 110, 860, 330), (380, 1040)),
+            ((110, 608, 740, 700), (110, 1120)),
+            ((110, 550, 900, 650), (200, 1100)),
+            ((120, 760, 640, 900), (430, 1000)),
+        )
+        block_box, destination = copy_specs[variant]
         block = copy_sheet.crop(block_box)
         copy_sheet.paste(block, destination)
         add(
@@ -1136,29 +1425,43 @@ def _authenticity_fixtures(root: Path, seed: int, dataset_name: str) -> list[dic
             kind="marksheet_12",
             label="tampered",
             tamper_type="copy_moved_region",
-            note=note,
+            note=f"A {block_box[2] - block_box[0]}x{block_box[3] - block_box[1]} px block duplicated into blank lower space.",
         )
 
         # 5. Re-saved screenshot: altered mark or name, then screenshot-style resave.
-        if variant == 0:
+        screenshot_source = _render_sheet(
+            name, f"REG2026S{variant + 1:03d}", 2026, board, subjects
+        )
+        if variant % 2 == 0:
             screenshot = _replace_mark_digit(
-                _render_sheet(name, f"REG2026S{variant + 1:03d}", 2026, board, subjects),
-                first_mark=96,
+                screenshot_source, first_mark=(96, 94, 97)[variant // 2]
             )
-            note = "Edited mark screenshot-resized to 900 px and re-saved as JPEG twice."
+            altered = "Edited mark"
         else:
-            screenshot = _replace_name(
-                _render_sheet(name, f"REG2026S{variant + 1:03d}", 2026, board, subjects),
-                "VIKRAM CHANDRAN",
-            )
-            note = "Changed-name screenshot-resized to 900 px and re-saved as JPEG twice."
+            screenshot = _replace_name(screenshot_source, tamper_names[variant])
+            altered = "Changed-name"
+        width, first_quality, second_quality = (
+            (900, 72, 52),
+            (900, 72, 52),
+            (840, 68, 48),
+            (960, 76, 55),
+            (880, 70, 50),
+        )[variant]
         add(
             f"tamper-resaved-screenshot-{variant + 1}",
-            _resave_screenshot_bytes(screenshot),
+            _resave_screenshot_bytes(
+                screenshot,
+                width=width,
+                first_quality=first_quality,
+                second_quality=second_quality,
+            ),
             kind="marksheet_12",
             label="tampered",
             tamper_type="resaved_screenshot",
-            note=note,
+            note=(
+                f"{altered} screenshot-resized to {width} px and JPEG-saved at "
+                f"quality {first_quality}, then re-saved at quality {second_quality}."
+            ),
             jpeg=True,
         )
 
@@ -1170,8 +1473,8 @@ def _authenticity_fixtures(root: Path, seed: int, dataset_name: str) -> list[dic
             attempts += 1
             qr_number = synthetic_aadhaar(seed + 930 + variant * 10 + attempts, valid=True)
         card_name = NAMES[16 + variant]
-        dob = "18/04/2008" if variant == 0 else "07/09/2007"
-        qr_name = card_name if variant == 0 else "OTHER STUDENT"
+        dob = ("18/04/2008", "07/09/2007", "22/01/2008", "11/11/2007", "03/06/2008")[variant]
+        qr_name = card_name if variant in (0, 2) else "OTHER STUDENT"
         payload = _qr_payload_xml(qr_number, qr_name, dob, gender="M")
         card = _render_aadhaar(
             card_name,
@@ -1195,7 +1498,7 @@ def _authenticity_fixtures(root: Path, seed: int, dataset_name: str) -> list[dic
             note=(
                 "Printed Aadhaar number differs from the QR payload number."
                 if variant == 0
-                else "QR payload number and name both differ from the printed card."
+                else "QR payload number and details differ from the printed Aadhaar card."
             ),
         )
 
@@ -1315,6 +1618,267 @@ def _authenticity_fixtures(root: Path, seed: int, dataset_name: str) -> list[dic
         label="clean",
         clean_type="clean_rotated",
         note="Clean certificate rotated by about one degree; no content edited.",
+    )
+
+    # --- More clean scans: varied layouts, fonts and light scan grain -------
+    style_cases = (
+        ("clean-scan-wide-serif", NAMES[24], "REG2026C103", "wide", "serif", 3.0,
+         "Wide mark sheet layout with serif type and light scan grain."),
+        ("clean-scan-narrow-sans", NAMES[25], "REG2026C104", "narrow", "sans", 0.0,
+         "Narrow mark sheet layout with sans-serif type."),
+        ("clean-scan-wide-mono", NAMES[26], "REG2026C105", "wide", "mono", 2.0,
+         "Wide mark sheet layout with monospace type and light scan grain."),
+        ("clean-scan-compact-mixed", NAMES[27], "REG2026C106", "narrow", "mixed", 4.0,
+         "Narrow mark sheet layout with mixed fonts and scan grain."),
+        ("clean-scan-light-noise", NAMES[28], "REG2026C107", "default", "serif", 5.0,
+         "Default mark sheet layout with serif type and scanner grain."),
+    )
+    for index, (slug, candidate, register, layout, font_style, grain, note) in enumerate(
+        style_cases
+    ):
+        styled = _render_sheet(
+            candidate,
+            register,
+            2026,
+            board,
+            _auth_subjects(),
+            layout=layout,
+            font_style=font_style,
+        )
+        if grain:
+            styled = _clean_noise_image(styled, seed + 300 + index, grain)
+        add(
+            slug,
+            styled,
+            kind="marksheet_12",
+            label="clean",
+            clean_type="clean_scan",
+            note=note,
+        )
+
+    clean_income = _render_certificate(
+        "Income Certificate",
+        certificate_number="INC/2026/0913",
+        name=NAMES[29],
+        father_name="Ramesh Kumar",
+        address="18, Temple Street, Salem 636001",
+        issue_date="20/04/2026",
+        rows=[("Annual Income", "INR 2,40,000")],
+    )
+    add(
+        "clean-scan-income-certificate",
+        _clean_noise_image(clean_income, seed + 321, 2.0),
+        kind="income_certificate",
+        label="clean",
+        clean_type="clean_scan",
+        note="Clean income certificate with different layout fields and light scan grain.",
+    )
+
+    # --- Clean phone photos: tilt, uneven lighting, blur and JPEG -----------
+    phone_styles = (
+        (NAMES[0], "REG2026C301", "wide", "serif", 84, 0.6, 3.0),
+        (NAMES[1], "REG2026C302", "narrow", "sans", 80, 0.8, 3.5),
+        (NAMES[2], "REG2026C303", "wide", "mono", 86, 0.55, 2.5),
+        (NAMES[3], "REG2026C304", "narrow", "mixed", 78, 0.9, 4.0),
+        (NAMES[4], "REG2026C305", "wide", "sans", 82, 0.7, 3.0),
+        (NAMES[5], "REG2026C306", "narrow", "serif", 88, 0.65, 2.5),
+    )
+    for index, (
+        candidate,
+        register,
+        layout,
+        font_style,
+        quality,
+        blur,
+        noise_std,
+    ) in enumerate(phone_styles):
+        base = _render_sheet(
+            candidate,
+            register,
+            2026,
+            board,
+            _auth_subjects(),
+            layout=layout,
+            font_style=font_style,
+        )
+        add(
+            f"clean-phone-marksheet-{index + 1}",
+            _phone_capture_bytes(
+                base,
+                seed + 500 + index,
+                quality=quality,
+                blur=blur,
+                noise_std=noise_std,
+            ),
+            kind="marksheet_12",
+            label="clean",
+            clean_type="clean_phone",
+            note=(
+                f"Clean {layout} mark sheet phone photo ({font_style} type) "
+                f"with slight tilt, uneven lighting, blur {blur} and JPEG q{quality}."
+            ),
+            jpeg=True,
+        )
+
+    phone_income = _render_certificate(
+        "Income Certificate",
+        certificate_number="INC/2026/0914",
+        name=NAMES[6],
+        father_name="Ganesan Pillai",
+        address="22, River Road, Trichy 620001",
+        issue_date="21/04/2026",
+        rows=[("Annual Income", "INR 1,25,000")],
+    )
+    add(
+        "clean-phone-income-certificate",
+        _phone_capture_bytes(
+            phone_income, seed + 520, quality=81, blur=0.75, noise_std=3.0
+        ),
+        kind="income_certificate",
+        label="clean",
+        clean_type="clean_phone",
+        note="Clean income certificate phone photo with tilt, uneven light and blur.",
+        jpeg=True,
+    )
+    phone_community = _render_certificate(
+        "Community Certificate",
+        certificate_number="COM/2026/0118",
+        name=NAMES[7],
+        father_name="Palanisamy",
+        address="9, Lake View, Madurai 625001",
+        issue_date="22/04/2026",
+        rows=[("Community", "MBC"), ("Category", "Backward Class")],
+    )
+    add(
+        "clean-phone-community-certificate",
+        _phone_capture_bytes(
+            phone_community, seed + 521, quality=83, blur=0.65, noise_std=2.8
+        ),
+        kind="community_certificate",
+        label="clean",
+        clean_type="clean_phone",
+        note="Clean community certificate phone photo with tilt, uneven light and blur.",
+        jpeg=True,
+    )
+
+    # --- More clean WhatsApp-style recompressed samples ---------------------
+    recompressed_wide = _render_sheet(
+        NAMES[8],
+        "REG2026C401",
+        2026,
+        board,
+        _auth_subjects(),
+        layout="wide",
+        font_style="mixed",
+    )
+    add(
+        "clean-recompressed-marksheet-wide",
+        _resave_screenshot_bytes(
+            recompressed_wide, width=1000, first_quality=68, second_quality=50
+        ),
+        kind="marksheet_12",
+        label="clean",
+        clean_type="clean_recompressed",
+        recompressed=True,
+        note="Clean wide-layout mark sheet resized to 1000 px and JPEG-compressed twice.",
+        jpeg=True,
+    )
+    add(
+        "clean-recompressed-income-certificate",
+        _resave_screenshot_bytes(
+            clean_income, width=820, first_quality=65, second_quality=46
+        ),
+        kind="income_certificate",
+        label="clean",
+        clean_type="clean_recompressed",
+        recompressed=True,
+        note="Clean income certificate resized to 820 px and recompressed twice.",
+        jpeg=True,
+    )
+    add(
+        "clean-recompressed-community-certificate",
+        _resave_screenshot_bytes(
+            phone_community, width=900, first_quality=70, second_quality=52
+        ),
+        kind="community_certificate",
+        label="clean",
+        clean_type="clean_recompressed",
+        recompressed=True,
+        note="Clean community certificate resized to 900 px and recompressed twice.",
+        jpeg=True,
+    )
+    first_graduate = _render_certificate(
+        "First Graduate Certificate",
+        certificate_number="FGC/2026/0088",
+        name=NAMES[9],
+        father_name="Krishnaswamy",
+        address="5, College Road, Coimbatore 641001",
+        issue_date="23/04/2026",
+        rows=[("First Graduate", "YES"), ("Status", "First Graduate")],
+    )
+    add(
+        "clean-recompressed-first-graduate",
+        _resave_screenshot_bytes(
+            first_graduate, width=780, first_quality=62, second_quality=45
+        ),
+        kind="first_graduate_certificate",
+        label="clean",
+        clean_type="clean_recompressed",
+        recompressed=True,
+        note="Clean first-graduate certificate resized to 780 px and recompressed twice.",
+        jpeg=True,
+    )
+
+    # --- More clean slightly rotated scans ----------------------------------
+    rotated_wide = _render_sheet(
+        NAMES[10],
+        "REG2026C501",
+        2026,
+        board,
+        _auth_subjects(),
+        layout="wide",
+        font_style="serif",
+    )
+    add(
+        "clean-rotated-marksheet-wide",
+        _apply_variant(rotated_wide, "rotate", seed + 611)[0],
+        kind="marksheet_12",
+        label="clean",
+        clean_type="clean_rotated",
+        note="Clean wide serif mark sheet rotated by about one degree.",
+    )
+    rotated_narrow = _render_sheet(
+        NAMES[11],
+        "REG2026C502",
+        2026,
+        board,
+        _auth_subjects(),
+        layout="narrow",
+        font_style="sans",
+    )
+    add(
+        "clean-rotated-marksheet-narrow",
+        _apply_variant(rotated_narrow, "rotate", seed + 613)[0],
+        kind="marksheet_12",
+        label="clean",
+        clean_type="clean_rotated",
+        note="Clean narrow sans mark sheet rotated by about one degree.",
+    )
+    add(
+        "clean-rotated-income-certificate",
+        _apply_variant(clean_income, "rotate", seed + 617)[0],
+        kind="income_certificate",
+        label="clean",
+        clean_type="clean_rotated",
+        note="Clean income certificate rotated by about one degree; no content edited.",
+    )
+    add(
+        "clean-rotated-community-certificate",
+        _apply_variant(phone_community, "rotate", seed + 619)[0],
+        kind="community_certificate",
+        label="clean",
+        clean_type="clean_rotated",
+        note="Clean community certificate rotated by about one degree; no content edited.",
     )
 
     ground_truth = {

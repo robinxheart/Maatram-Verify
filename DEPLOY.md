@@ -62,6 +62,7 @@ The first output is `SECRET_KEY`; the second is `FERNET_KEY`.
 | `SEED_ON_START` | recommended | `true` on the first deploy |
 | `NOTIFICATION_PROVIDER` | optional | `console` (default) or `smtp_twilio` |
 | `QR_SIGNATURE_CERT_PATH` | optional | blank (disabled; status `Signature not verifiable offline`) |
+| `AUTHENTICITY_ENABLED` | optional | `true` (default; set `false` to skip authenticity and cross-application duplicate/reuse analysis in validation runs) |
 | `OFFICIAL_VERIFICATION_PROVIDER` | optional | `none` (default; no live integration) |
 
 Notifications are in-app by default and are always on. External channels are
@@ -90,6 +91,19 @@ messages.
 
 Never put real credentials in the repository; set them in Render's environment
 or in your local `backend/.env`.
+
+### Authenticity configuration
+
+| Variable | Required | Default | Purpose |
+|---|---|---|---|
+| `AUTHENTICITY_ENABLED` | no | `true` | When `false`, validation runs skip document authenticity scoring and cross-application duplicate/reuse analysis; no authenticity findings or review triggers are produced. QR checks stay independent. |
+
+Authenticity indicators are advisory risk signals and never auto-reject an
+application. The safety valves `authenticity.max_pixels` (default `25000000`)
+and `authenticity.time_budget_ms` (default `30000`) live in
+[`backend/app/config/rules.yaml`](backend/app/config/rules.yaml); documents over
+the pixel cap are recorded as `analysis unavailable`, and documents remaining
+after the per-run budget are recorded as `skipped`.
 
 ### QR verification configuration
 

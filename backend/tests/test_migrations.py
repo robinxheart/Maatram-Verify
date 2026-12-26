@@ -3,29 +3,94 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-import pytest
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import Session
 
 from app.db.init_db import init_db
 from app.models.access_log import DocumentAccessLog
 
-BACKEND_DIR = Path(__file__).resolve().parents[1]
-SEEDED_DB = BACKEND_DIR / "data" / "admissions.db"
-
-
 def _sqlite_url(path: Path) -> str:
     return f"sqlite:///{path.as_posix()}"
 
 
-def _backup_copy(source: Path, target: Path) -> None:
-    source_conn = sqlite3.connect(str(source))
-    target_conn = sqlite3.connect(str(target))
+def _build_legacy_database(path: Path) -> dict[str, int]:
+    """Create a pre-migration schema and seed deterministic legacy rows."""
+
+    connection = sqlite3.connect(str(path))
     try:
-        source_conn.backup(target_conn)
+        connection.executescript(
+            """
+            CREATE TABLE users (
+                id INTEGER NOT NULL PRIMARY KEY,
+                email VARCHAR(255) NOT NULL,
+                role VARCHAR(20) NOT NULL
+            );
+            CREATE TABLE applications (
+                id INTEGER NOT NULL PRIMARY KEY,
+                student_id INTEGER NOT NULL,
+                reference VARCHAR(24) NOT NULL,
+                status VARCHAR(32) NOT NULL
+            );
+            CREATE TABLE documents (
+                id INTEGER NOT NULL PRIMARY KEY,
+                application_id INTEGER NOT NULL,
+                kind VARCHAR(40) NOT NULL,
+                stored_name VARCHAR(80) NOT NULL
+            );
+            """
+        )
+        connection.executemany(
+            "INSERT INTO users (id, email, role) VALUES (?, ?, ?)",
+            [
+                (1, "admin@maatram.example", "admin"),
+                (2, "ananya@student.example", "student"),
+                (3, "rohan@student.example", "student"),
+            ],
+        )
+        statuses = (
+            "submitted",
+            "processing",
+            "needs_review",
+            "verified",
+            "approved",
+            "rejected",
+        )
+        applications = [
+            (
+                index + 1,
+                2 + (index % 2),
+                f"MH26-LEG{index + 1:03d}",
+                statuses[index % len(statuses)],
+            )
+            for index in range(12)
+        ]
+        connection.executemany(
+            "INSERT INTO applications (id, student_id, reference, status) "
+            "VALUES (?, ?, ?, ?)",
+            applications,
+        )
+        documents = [
+            (
+                index + 1,
+                (index % len(applications)) + 1,
+                "marksheet_12" if index % 3 else "aadhaar",
+                f"legacy-document-{index + 1:02d}.bin",
+            )
+            for index in range(33)
+        ]
+        connection.executemany(
+            "INSERT INTO documents (id, application_id, kind, stored_name) "
+            "VALUES (?, ?, ?, ?)",
+            documents,
+        )
+        connection.commit()
     finally:
-        target_conn.close()
-        source_conn.close()
+        connection.close()
+    return {
+        "users": 3,
+        "applications": len(applications),
+        "documents": len(documents),
+    }
 
 
 def _table_names(path: Path) -> set[str]:
@@ -51,14 +116,13 @@ def _counts(path: Path) -> dict[str, int]:
 
 
 def test_migrates_copy_of_seeded_database_without_data_loss(tmp_path):
-    if not SEEDED_DB.exists():
-        pytest.skip("Seeded admissions.db is not present in this checkout.")
-
+    # Build a self-contained legacy-schema database; never read the developer's
+    # local backend/data/admissions.db (it may already be migrated or absent).
     database = tmp_path / "admissions.db"
-    _backup_copy(SEEDED_DB, database)
+    before = _build_legacy_database(database)
 
-    before = _counts(database)
     assert before == {"users": 3, "applications": 12, "documents": 33}
+    assert _counts(database) == before
     assert "schema_migrations" not in _table_names(database)
     assert "document_access_log" not in _table_names(database)
     assert "application_status_history" not in _table_names(database)
@@ -113,6 +177,13 @@ def test_migrates_copy_of_seeded_database_without_data_loss(tmp_path):
 
         connection = sqlite3.connect(str(database))
         try:
+            legacy_users = connection.execute(
+                "SELECT id, email, role FROM users ORDER BY id"
+            ).fetchall()
+            legacy_documents = connection.execute(
+                "SELECT id, application_id, kind, stored_name "
+                "FROM documents ORDER BY id"
+            ).fetchall()
             history_rows = connection.execute(
                 "SELECT h.application_id, a.status, h.from_status, h.to_status, "
                 "h.changed_by, h.role_label, h.reason, h.public_reason "
@@ -128,6 +199,24 @@ def test_migrates_copy_of_seeded_database_without_data_loss(tmp_path):
             ]
         finally:
             connection.close()
+        assert legacy_users == [
+            (1, "admin@maatram.example", "admin"),
+            (2, "ananya@student.example", "student"),
+            (3, "rohan@student.example", "student"),
+        ]
+        assert len(legacy_documents) == before["documents"]
+        assert legacy_documents[0] == (
+            1,
+            1,
+            "aadhaar",
+            "legacy-document-01.bin",
+        )
+        assert legacy_documents[-1] == (
+            33,
+            9,
+            "marksheet_12",
+            "legacy-document-33.bin",
+        )
         assert [row[0] for row in history_rows] == application_ids
         assert len(history_rows) == before["applications"]
         for (

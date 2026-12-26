@@ -53,6 +53,7 @@ AUTH_TAMPER_LABELS = {
 }
 AUTH_CLEAN_LABELS = {
     "clean_scan": "Clean scan",
+    "clean_phone": "Clean phone photo",
     "clean_recompressed": "Clean recompressed",
     "clean_rotated": "Clean rotated",
 }
@@ -439,16 +440,18 @@ def _score_photos(dataset: dict[str, Any]) -> dict[str, Any]:
 def _score_authenticity(dataset: dict[str, Any]) -> dict[str, Any] | None:
     """Score tampered and clean authenticity samples with the real validators.
 
-    Detection means any reliable authenticity indicator triggered and/or an
-    Aadhaar QR code decoded to a mismatching number. A clean sample flagged by
-    the same test is a false positive. No threshold is tuned here.
+    Headline metrics follow production routing: a sample is flagged when it
+    would be routed to ``PENDING ADMIN REVIEW`` by a High authenticity band or
+    an Aadhaar QR mismatch (duplicate/reuse are false for standalone samples).
+    Indicator trigger rates stay as secondary diagnostics. No threshold is
+    tuned here.
     """
 
     samples = dataset.get("authenticity") or []
     if not samples:
         return None
 
-    from app.services.authenticity import analyze_document
+    from app.services.authenticity import analyze_document, review_route_reasons
 
     config = rules()["authenticity"]
     indicator_names = [
@@ -458,6 +461,11 @@ def _score_authenticity(dataset: dict[str, Any]) -> dict[str, Any] | None:
     ]
     if not indicator_names:
         indicator_names = list(AUTH_INDICATOR_LABELS)
+    calibration_notes = {
+        name: str(config[name].get("calibration_note") or "")
+        for name in indicator_names
+        if isinstance(config.get(name), dict)
+    }
     indicator_stats = {
         name: {
             "tampered_total": 0,
@@ -470,14 +478,17 @@ def _score_authenticity(dataset: dict[str, Any]) -> dict[str, Any] | None:
         for name in indicator_names
     }
 
-    tampered_total = tampered_detected = 0
-    tampered_indicator = tampered_qr_mismatch = 0
-    clean_total = clean_fp = 0
+    tampered_total = tampered_detected = tampered_routed = 0
+    tampered_indicator = tampered_qr_mismatch = tampered_high_band = 0
+    clean_total = clean_fp = clean_routed = 0
     recompressed_total = recompressed_fp = 0
     tamper_rows: dict[str, dict[str, Any]] = {}
     clean_rows: dict[str, dict[str, Any]] = {}
     case_rows: list[dict[str, Any]] = []
     auth_errors: list[dict[str, Any]] = []
+    clean_target = float(
+        rules()["evaluation"].get("authenticity_max_clean_routed_rate", 0.10)
+    )
 
     for sample in samples:
         sample_id = str(sample.get("id") or sample.get("file") or "sample")
@@ -560,15 +571,32 @@ def _score_authenticity(dataset: dict[str, Any]) -> dict[str, Any] | None:
                 bucket["clean_reliable"] += int(reliable)
                 bucket["clean_triggered"] += int(hit)
 
+        score = int(analysis.get("score", 0)) if analysis else None
+        band = (
+            str(analysis.get("band"))
+            if analysis and analysis.get("band") is not None
+            else None
+        )
         qr_mismatch = qr_status == "mismatch"
-        detected = bool(triggered or qr_mismatch)
-        false_positive = bool(label != "tampered" and detected)
+        high_band = band is not None and band.lower() == "high"
+        route_reasons = review_route_reasons(
+            high_band=high_band,
+            qr_mismatch=qr_mismatch,
+            duplicate=False,
+            reuse=False,
+        )
+        routed = bool(route_reasons)
+        indicator_flagged = bool(triggered)
+        detected = routed
+        false_positive = bool(label != "tampered" and routed)
 
         if label == "tampered":
             tampered_total += 1
             tampered_detected += int(detected)
-            tampered_indicator += int(bool(triggered))
+            tampered_routed += int(routed)
+            tampered_indicator += int(indicator_flagged)
             tampered_qr_mismatch += int(qr_mismatch)
+            tampered_high_band += int(high_band)
             kind = str(sample.get("tamper_type") or "unknown")
             row = tamper_rows.setdefault(
                 kind,
@@ -579,16 +607,21 @@ def _score_authenticity(dataset: dict[str, Any]) -> dict[str, Any] | None:
                     ),
                     "samples": 0,
                     "detected": 0,
+                    "routed": 0,
+                    "high_band_detected": 0,
                     "indicator_detected": 0,
                     "qr_mismatch_detected": 0,
                 },
             )
             row["samples"] += 1
             row["detected"] += int(detected)
-            row["indicator_detected"] += int(bool(triggered))
+            row["routed"] += int(routed)
+            row["high_band_detected"] += int(high_band)
+            row["indicator_detected"] += int(indicator_flagged)
             row["qr_mismatch_detected"] += int(qr_mismatch)
         else:
             clean_total += 1
+            clean_routed += int(routed)
             clean_fp += int(false_positive)
             kind = str(sample.get("clean_type") or "clean")
             row = clean_rows.setdefault(
@@ -600,10 +633,14 @@ def _score_authenticity(dataset: dict[str, Any]) -> dict[str, Any] | None:
                     ),
                     "samples": 0,
                     "false_positives": 0,
+                    "routed": 0,
+                    "indicator_flagged": 0,
                 },
             )
             row["samples"] += 1
             row["false_positives"] += int(false_positive)
+            row["routed"] += int(routed)
+            row["indicator_flagged"] += int(indicator_flagged)
             if sample.get("recompressed"):
                 recompressed_total += 1
                 recompressed_fp += int(false_positive)
@@ -616,13 +653,17 @@ def _score_authenticity(dataset: dict[str, Any]) -> dict[str, Any] | None:
                 "tamper_type": sample.get("tamper_type"),
                 "clean_type": sample.get("clean_type"),
                 "recompressed": bool(sample.get("recompressed")),
-                "score": int(analysis.get("score", 0)) if analysis else None,
-                "band": analysis.get("band") if analysis else None,
+                "score": score,
+                "band": band,
+                "duplicate": False,
+                "routed": routed,
+                "route_reasons": route_reasons,
                 "triggered": triggered,
                 "unreliable": unreliable,
                 "qr_status": qr_status,
                 "detected": detected,
                 "false_positive": false_positive,
+                "indicator_flagged": indicator_flagged,
                 "error": analysis_error or extraction_error,
             }
         )
@@ -633,7 +674,7 @@ def _score_authenticity(dataset: dict[str, Any]) -> dict[str, Any] | None:
     )
     for key in ordered_tamper:
         row = tamper_rows[key]
-        row["detection_rate"] = _share(row["detected"], row["samples"])
+        row["detection_rate"] = _share(row["routed"], row["samples"])
         by_tamper.append(row)
 
     by_clean: list[dict[str, Any]] = []
@@ -642,12 +683,24 @@ def _score_authenticity(dataset: dict[str, Any]) -> dict[str, Any] | None:
     )
     for key in ordered_clean:
         row = clean_rows[key]
-        row["false_positive_rate"] = _share(row["false_positives"], row["samples"])
+        row["false_positive_rate"] = _share(row["routed"], row["samples"])
         by_clean.append(row)
 
     indicator_rows: list[dict[str, Any]] = []
     unreliable_total = 0
     evaluations_total = 0
+    inactive_reasons = {
+        "metadata": (
+            "Synthetic renders carry no EXIF/PDF metadata, so this gate is "
+            "always unreliable on the benchmark; it still runs on metadata-bearing images."
+        ),
+        "noise_inconsistency": (
+            "Synthetic renders have uniform tile noise, so no tile forms an outlier cluster."
+        ),
+        "photo_manipulation": (
+            "The synthetic document renders contain no usable face for the face-region check."
+        ),
+    }
     for name in indicator_names:
         bucket = indicator_stats[name]
         total = bucket["tampered_total"] + bucket["clean_total"]
@@ -659,6 +712,19 @@ def _score_authenticity(dataset: dict[str, Any]) -> dict[str, Any] | None:
         )
         unreliable_total += unreliable_count
         evaluations_total += total
+        note = calibration_notes.get(name, "")
+        inactive = (
+            bucket["tampered_triggered"] == 0 and bucket["clean_triggered"] == 0
+        )
+        inactive_reason = None
+        if inactive:
+            inactive_reason = (
+                note
+                or inactive_reasons.get(
+                    name,
+                    "No reliable trigger on any tampered or clean benchmark sample.",
+                )
+            )
         indicator_rows.append(
             {
                 "name": name,
@@ -679,23 +745,29 @@ def _score_authenticity(dataset: dict[str, Any]) -> dict[str, Any] | None:
                 ),
                 "unreliable_count": unreliable_count,
                 "unreliable_share": _share(unreliable_count, total),
+                "note": note,
+                "inactive": inactive,
+                "inactive_reason": inactive_reason,
+                "status": (
+                    "inactive in the synthetic benchmark" if inactive else "active"
+                ),
             }
         )
 
     weak_spots: list[dict[str, str]] = []
     for row in by_tamper:
-        if row["detected"] < row["samples"]:
+        if row["routed"] < row["samples"]:
             missed = [
                 case["id"]
                 for case in case_rows
-                if case["tamper_type"] == row["tamper_type"] and not case["detected"]
+                if case["tamper_type"] == row["tamper_type"] and not case["routed"]
             ]
             weak_spots.append(
                 {
                     "kind": "missed_tamper",
                     "label": row["label"],
                     "detail": (
-                        f"Detected {row['detected']}/{row['samples']} samples; "
+                        f"Routed {row['routed']}/{row['samples']} samples; "
                         f"missed {', '.join(missed)}."
                     ),
                 }
@@ -712,13 +784,40 @@ def _score_authenticity(dataset: dict[str, Any]) -> dict[str, Any] | None:
                     "kind": "clean_false_positive",
                     "label": row["label"],
                     "detail": (
-                        f"Flagged {row['false_positives']}/{row['samples']} clean "
+                        f"Routed {row['false_positives']}/{row['samples']} clean "
                         f"samples: {', '.join(flagged)}."
                     ),
                 }
             )
+        if row["indicator_flagged"]:
+            flagged = [
+                case["id"]
+                for case in case_rows
+                if case["clean_type"] == row["clean_type"] and case["triggered"]
+            ]
+            weak_spots.append(
+                {
+                    "kind": "clean_indicator_flagged",
+                    "label": row["label"],
+                    "detail": (
+                        f"Indicator flagged {row['indicator_flagged']}/"
+                        f"{row['samples']} clean samples (not routed): "
+                        f"{', '.join(flagged)}."
+                    ),
+                }
+            )
     for row in indicator_rows:
-        if row["tampered_total"] and row["tampered_triggered"] == 0:
+        if row["inactive"]:
+            weak_spots.append(
+                {
+                    "kind": "indicator_inactive",
+                    "label": row["label"],
+                    "detail": (
+                        f"{row['status']}: {row['inactive_reason']}"
+                    ),
+                }
+            )
+        elif row["tampered_total"] and row["tampered_triggered"] == 0:
             weak_spots.append(
                 {
                     "kind": "indicator_no_tamper_hits",
@@ -730,7 +829,6 @@ def _score_authenticity(dataset: dict[str, Any]) -> dict[str, Any] | None:
                     ),
                 }
             )
-    for row in indicator_rows:
         if row["unreliable_count"]:
             weak_spots.append(
                 {
@@ -744,25 +842,32 @@ def _score_authenticity(dataset: dict[str, Any]) -> dict[str, Any] | None:
                 }
             )
 
+    clean_routed_rate = _share(clean_routed, clean_total)
     return {
         "samples": len(samples),
         "tampered": {
             "total": tampered_total,
             "detected": tampered_detected,
-            "detection_rate": _share(tampered_detected, tampered_total),
+            "routed": tampered_routed,
+            "detection_rate": _share(tampered_routed, tampered_total),
+            "high_band_detected": tampered_high_band,
             "indicator_detected": tampered_indicator,
             "qr_mismatch_detected": tampered_qr_mismatch,
         },
         "clean": {
             "total": clean_total,
             "false_positives": clean_fp,
+            "routed": clean_routed,
             "false_positive_rate": _share(clean_fp, clean_total),
             "recompressed": {
                 "total": recompressed_total,
                 "false_positives": recompressed_fp,
+                "routed": recompressed_fp,
                 "false_positive_rate": _share(recompressed_fp, recompressed_total),
             },
         },
+        "clean_routed_target": clean_target,
+        "clean_routed_target_met": clean_routed_rate <= clean_target,
         "by_tamper": by_tamper,
         "by_clean": by_clean,
         "indicators": indicator_rows,
@@ -771,9 +876,13 @@ def _score_authenticity(dataset: dict[str, Any]) -> dict[str, Any] | None:
         "cases": case_rows,
         "errors": auth_errors,
         "definition": (
-            "Detected = at least one reliable authenticity indicator triggered "
-            "and/or a decoded Aadhaar QR disagreed with the printed number. "
-            "A clean sample flagged by the same test is a false positive."
+            "Routed = would be sent to PENDING ADMIN REVIEW by the production "
+            "route rule: High authenticity band and/or a decoded Aadhaar QR that "
+            "mismatches the printed number (cross-application duplicate/reuse "
+            "signals are false because each benchmark sample is scored alone). "
+            "Tampered detection rate is the share of tampered samples routed; clean "
+            "false-positive rate is the share of clean samples routed. Per-indicator "
+            "trigger rates are secondary diagnostics."
         ),
     }
 
@@ -1117,51 +1226,89 @@ def _authenticity_markdown(authenticity: dict[str, Any]) -> list[str]:
     tampered = authenticity["tampered"]
     clean = authenticity["clean"]
     recompressed = clean["recompressed"]
+    target = float(authenticity.get("clean_routed_target", 0.10))
+    target_met = bool(authenticity.get("clean_routed_target_met", False))
     lines = [
         "",
         "## Authenticity and QR signals",
         "",
-        f"Detection rate on tampered samples: **{_percent(tampered['detection_rate'])}** "
-        f"({tampered['detected']}/{tampered['total']}). "
-        f"False-positive rate on clean samples: **{_percent(clean['false_positive_rate'])}** "
-        f"({clean['false_positives']}/{clean['total']}); "
-        f"clean recompressed: **{_percent(recompressed['false_positive_rate'])}** "
-        f"({recompressed['false_positives']}/{recompressed['total']}). "
+        f"Routed to review on tampered samples (detection rate): "
+        f"**{_percent(tampered['detection_rate'])}** "
+        f"({tampered['routed']}/{tampered['total']}); "
+        f"indicator-flagged {tampered['indicator_detected']}, "
+        f"High band {tampered.get('high_band_detected', 0)}, "
+        f"QR mismatch {tampered['qr_mismatch_detected']}.",
+        "",
+        f"Routed to review on clean samples (false-positive rate): "
+        f"**{_percent(clean['false_positive_rate'])}** "
+        f"({clean['routed']}/{clean['total']}), target <= {_percent(target)} "
+        f"({'met' if target_met else 'above target'}); clean recompressed: "
+        f"**{_percent(recompressed['false_positive_rate'])}** "
+        f"({recompressed['routed']}/{recompressed['total']}). "
         f"Indicators marked unreliable: **{_percent(authenticity['unreliable_share'])}** of "
         f"indicator evaluations.",
         "",
         authenticity["definition"],
         "",
-        "| Tamper type | Samples | Detected | Detection rate | Indicator | QR mismatch |",
-        "| --- | ---: | ---: | ---: | ---: | ---: |",
+        "### By tamper type",
+        "",
+        "| Tamper type | Samples | Routed | Routed rate | High band | QR mismatch | Indicator flagged |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for row in authenticity["by_tamper"]:
         lines.append(
-            f"| {row['label']} | {row['samples']} | {row['detected']} | "
-            f"{_percent(row['detection_rate'])} | {row['indicator_detected']} | "
-            f"{row['qr_mismatch_detected']} |"
+            f"| {row['label']} | {row['samples']} | {row['routed']} | "
+            f"{_percent(row['detection_rate'])} | {row.get('high_band_detected', 0)} | "
+            f"{row['qr_mismatch_detected']} | {row['indicator_detected']} |"
         )
     lines += [
         "",
-        "| Clean sample | Samples | Flagged | False-positive rate |",
-        "| --- | ---: | ---: | ---: |",
+        "### By clean sample type",
+        "",
+        "| Clean sample | Samples | Routed | Routed rate | Indicator flagged |",
+        "| --- | ---: | ---: | ---: | ---: |",
     ]
     for row in authenticity["by_clean"]:
         lines.append(
-            f"| {row['label']} | {row['samples']} | {row['false_positives']} | "
-            f"{_percent(row['false_positive_rate'])} |"
+            f"| {row['label']} | {row['samples']} | {row['routed']} | "
+            f"{_percent(row['false_positive_rate'])} | {row.get('indicator_flagged', 0)} |"
         )
     lines += [
         "",
-        "| Indicator | Tampered triggered | Clean triggered | Unreliable |",
-        "| --- | ---: | ---: | ---: |",
+        "### Indicator diagnostics",
+        "",
+        "| Indicator | Tampered triggered | Clean triggered | Reliable (tampered) | Unreliable | Status |",
+        "| --- | ---: | ---: | ---: | ---: | --- |",
     ]
     for row in authenticity["indicators"]:
+        total = row["tampered_total"] + row["clean_total"]
         lines.append(
             f"| {row['label']} | {row['tampered_triggered']}/{row['tampered_total']} | "
             f"{row['clean_triggered']}/{row['clean_total']} | "
-            f"{row['unreliable_count']}/{row['tampered_total'] + row['clean_total']} "
-            f"({_percent(row['unreliable_share'])}) |"
+            f"{row['tampered_reliable']}/{row['tampered_total']} | "
+            f"{row['unreliable_count']}/{total} "
+            f"({_percent(row['unreliable_share'])}) | {row['status']} |"
+        )
+    lines += ["", "### Indicator notes", ""]
+    for row in authenticity["indicators"]:
+        note = row.get("note") or row.get("inactive_reason") or "No calibration note recorded."
+        lines.append(f"- **{row['label']}** ({row['status']}): {note}")
+    lines += [
+        "",
+        "### Per-sample results",
+        "",
+        "| Sample | Group | Kind | Score | Band | Routed | Route reasons | Indicators triggered | QR |",
+        "| --- | --- | --- | ---: | --- | --- | --- | --- | --- |",
+    ]
+    for case in authenticity["cases"]:
+        score = "n/a" if case["score"] is None else str(case["score"])
+        group = case.get("tamper_type") or case.get("clean_type") or case["label"]
+        routes = ", ".join(case.get("route_reasons") or []) or "-"
+        triggered = ", ".join(case.get("triggered") or []) or "-"
+        lines.append(
+            f"| {case['id']} | {group} | {case.get('kind') or '-'} | {score} | "
+            f"{case.get('band') or '-'} | {'yes' if case['routed'] else 'no'} | "
+            f"{routes} | {triggered} | {case.get('qr_status') or '-'} |"
         )
     if authenticity["weak_spots"]:
         lines += ["", "### Weak spots (reported, not tuned away)", ""]
@@ -1170,9 +1317,12 @@ def _authenticity_markdown(authenticity: dict[str, Any]) -> list[str]:
     lines += [
         "",
         "> Honest limitation: forensic authenticity indicators are deterministic risk signals, "
-        "not proof of forgery. A clean scan can trigger an indicator, especially after "
-        "recompression, and no official Aadhaar QR verification service is connected. "
-        "Authenticity scores never auto-reject an application.",
+        "not proof of forgery. Scores combine only reliable indicators, so a clean scan can "
+        "still reach the High band after noise, rotation or recompression, while a real edit "
+        "that leaves no reliable forensic trace can stay below it. Benchmark samples are scored "
+        "alone, so cross-application duplicate/reuse routing is not exercised here, and no "
+        "official Aadhaar QR verification service is connected. Authenticity scores never "
+        "auto-reject an application.",
     ]
     return lines
 

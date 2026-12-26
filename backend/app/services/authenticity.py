@@ -11,13 +11,14 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.config import rules
+from app.core.config import get_settings, rules
 from app.core.security import reuse_value_hmac
 from app.models.application import Application
 from app.models.base import utcnow
@@ -45,13 +46,46 @@ ANALYSIS_UNAVAILABLE = "analysis unavailable"
 
 __all__ = [
     "ANALYSIS_UNAVAILABLE",
+    "REVIEW_ROUTE_REASONS",
     "analyze_application",
     "analyze_document",
+    "disabled_summary",
     "normalise_register_number",
+    "review_route_reasons",
+    "routes_to_review",
     "score_indicators",
     "unavailable_check",
     "unavailable_summary",
 ]
+
+REVIEW_ROUTE_REASONS = ("high_band", "qr_mismatch", "duplicate", "reuse")
+
+
+def review_route_reasons(
+    *,
+    high_band: bool = False,
+    qr_mismatch: bool = False,
+    duplicate: bool = False,
+    reuse: bool = False,
+) -> list[str]:
+    """Return the deterministic review-route reasons in a shared order.
+
+    Validation routing and the accuracy evaluation both call this helper so
+    an evaluation sample is counted as routed exactly when production would
+    send the application to ``PENDING ADMIN REVIEW``.
+    """
+
+    flags = {
+        "high_band": bool(high_band),
+        "qr_mismatch": bool(qr_mismatch),
+        "duplicate": bool(duplicate),
+        "reuse": bool(reuse),
+    }
+    return [reason for reason in REVIEW_ROUTE_REASONS if flags[reason]]
+
+
+def routes_to_review(**flags: bool) -> bool:
+    return bool(review_route_reasons(**flags))
 
 
 def _json_safe(value: Any) -> Any:
@@ -222,6 +256,19 @@ def unavailable_summary(config_version: str | None = None) -> dict[str, Any]:
     }
 
 
+def disabled_summary(config_version: str | None = None) -> dict[str, Any]:
+    version = config_version or str(
+        rules()["authenticity"]["config_version"]
+    )
+    return {
+        "status": "disabled",
+        "config_version": version,
+        "documents": [],
+        "duplicates": [],
+        "reuse": [],
+    }
+
+
 def unavailable_check(
     *,
     field: str,
@@ -249,6 +296,24 @@ def unavailable_check(
         severity=Severity.info.value,
         detail=detail,
         meta=meta,
+    )
+
+
+def _skipped_check(skipped_count: int) -> Check:
+    return Check(
+        category="authenticity",
+        field="Authenticity analysis",
+        result=Result.pending.value,
+        severity=Severity.info.value,
+        detail=(
+            f"Authenticity analysis skipped for {skipped_count} document(s) "
+            "after the per-run time budget was reached."
+        ),
+        meta={
+            "admin_only": True,
+            "status": "skipped",
+            "documents_skipped": skipped_count,
+        },
     )
 
 
@@ -455,11 +520,19 @@ def analyze_application(
 
     Each analysis is isolated so an error is logged and recorded as
     ``analysis unavailable`` while the rest of the validation run continues.
+    ``AUTHENTICITY_ENABLED=false`` skips the whole service, and the configured
+    per-run time budget skips remaining documents after the budget is spent.
     """
+
+    config_version = str(rules()["authenticity"]["config_version"])
+    if not get_settings().authenticity_enabled:
+        return [], disabled_summary(config_version)
 
     ordered_documents = sorted(documents, key=lambda item: item.id or 0)
     extraction_map = dict(extractions or {})
-    config_version = str(rules()["authenticity"]["config_version"])
+    budget_ms = int(rules()["authenticity"].get("time_budget_ms") or 0)
+    budget_seconds = budget_ms / 1000.0 if budget_ms > 0 else 0.0
+    started = time.monotonic()
     summary: dict[str, Any] = {
         "status": "completed",
         "config_version": config_version,
@@ -469,8 +542,19 @@ def analyze_application(
     }
     checks: list[Check] = []
     completed = 0
+    skipped = 0
 
     for document in ordered_documents:
+        if budget_seconds > 0 and time.monotonic() - started >= budget_seconds:
+            skipped += 1
+            summary["documents"].append(
+                {
+                    "document_id": document.id,
+                    "kind": document.kind,
+                    "status": "skipped",
+                }
+            )
+            continue
         try:
             with db.begin_nested():
                 data = storage.read_document_bytes(document)
@@ -517,6 +601,9 @@ def analyze_application(
                     label=document.kind_label,
                 )
             )
+
+    if skipped:
+        checks.append(_skipped_check(skipped))
 
     if ordered_documents:
         if completed == 0:

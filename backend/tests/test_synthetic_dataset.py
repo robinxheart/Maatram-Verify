@@ -16,7 +16,7 @@ def test_generated_dataset_is_complete_and_deterministic(tmp_path, monkeypatch):
     assert len(first["cases"]) == 30
     assert len(first["documents"]) == 12
     assert len(first["photos"]) == 11
-    assert len(first["authenticity"]) == 20
+    assert len(first["authenticity"]) == 60
     assert first["authenticity_ground_truth"] == "authenticity/ground_truth.json"
     assert (tmp_path / first["authenticity_ground_truth"]).exists()
     assert first["counts"] == {

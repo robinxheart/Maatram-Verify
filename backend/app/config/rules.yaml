@@ -75,6 +75,8 @@ subjects:
     History: [hist, history i]
     Geography: [geo, geography i]
     Tamil: [tam, tamil i]
+    Science: [science, general science, physical science]
+    Social Science: [social science, social studies]
   fuzzy_threshold: 82          # rapidfuzz WRatio, 0-100
   mark_tolerance: 0            # exact integer marks unless a rule overrides
 
@@ -313,6 +315,7 @@ evaluation:
   min_mismatch_recall: 0.85
   min_photo_accuracy: 0.90
   min_document_field_accuracy: 0.90
+  authenticity_max_clean_routed_rate: 0.10  # clean documents routed to review by authenticity/QR
 
 notifications:
   appeal_deadline_days: 7
@@ -322,7 +325,9 @@ authenticity:
   # Authenticity indicators are advisory: they never auto-reject.
   # Images are downscaled to max_dimension on the long side before analysis.
   max_dimension: 1600
-  config_version: "3b-2026-12"
+  max_pixels: 25000000      # safety valve: reject larger raster sources before decode
+  time_budget_ms: 30000     # safety valve: stop scoring remaining documents after 30 s
+  config_version: "3f-2026-12"
   scoring:
     max_score: 100
     low_below: 30        # score below this is band "low"
@@ -361,6 +366,7 @@ authenticity:
     creation_modification_gap_hours: 24
     software_strength: 0.85
     date_mismatch_strength: 0.65
+    calibration_note: "Synthetic renders carry no EXIF/PDF metadata, so this gate is always unreliable on the benchmark; it still runs on metadata-bearing images."
   ela:
     weight: 0.20
     jpeg_quality: 90
@@ -371,6 +377,18 @@ authenticity:
     min_outlier_blocks: 2
     max_outlier_fraction: 0.5
     strength_scale: 2.0
+    # Compare only non-edge blocks against the document's own baseline.
+    edge_canny_low: 60
+    edge_canny_high: 160
+    edge_dilate_px: 2
+    max_edge_block_fraction: 0.01
+    min_non_edge_blocks: 8
+    texture_block_std_floor: 2.0
+    min_textured_block_fraction: 0.15
+    flat_median_tolerance: 3
+    max_flat_pixel_fraction: 0.45
+    min_baseline_mad: 0.05
+    calibration_note: "Edge blocks are masked and non-edge blocks are compared with the document's own median/MAD baseline; flat (flat-pixel fraction >0.45), synthetic-looking or heavily recompressed inputs are marked unreliable, which is why every flat synthetic benchmark sheet is unreliable and it remains active on textured photographs."
   noise_inconsistency:
     weight: 0.15
     grid_rows: 4
@@ -382,9 +400,10 @@ authenticity:
     min_outlier_tiles: 1
     max_outlier_fraction: 0.5
     mismatch_ratio: 2.2
-    z_threshold: 3.5
+    z_threshold: 5.0          # raised from 3.5: dense phone text gave ratio 3.97 at z 3.73; injected patch stays z~52
     mad_floor: 0.4
     strength_scale: 2.0
+    calibration_note: "Validated on injected noise patches, but on document renders tile residual is dominated by text edges rather than sensor noise; no benchmark sample forms a strong localized outlier at z>=5 and heavily recompressed/resaved inputs are marked unreliable."
   copy_move:
     weight: 0.20
     orb_features: 2000
@@ -392,25 +411,47 @@ authenticity:
     ratio_test: 0.75
     max_hamming_distance: 64
     min_keypoints: 24
-    min_cluster_matches: 10
+    min_cluster_matches: 12   # 10-11 matches can align on repeated glyphs; a real pasted block had 54
     translation_tolerance_px: 10
     min_shift_fraction: 0.04
     min_region_side_fraction: 0.04
     min_region_area_fraction: 0.004
     max_region_area_fraction: 0.75
     strength_scale: 2.0
+    # Reject flat/low-entropy features and require geometrically consistent,
+    # spatially separated RANSAC inliers before calling a duplicated region.
+    entropy_patch_size: 16
+    min_patch_entropy: 2.2
+    ransac_reproj_threshold_px: 3.0
+    ransac_max_iters: 2000
+    ransac_confidence: 0.99
+    ransac_seed: 2026
+    min_ransac_inliers: 12
+    min_scale: 0.5
+    max_scale: 2.0
+    max_rotation_degrees: 25.0
+    min_region_separation_fraction: 0.04
+    calibration_note: "Low-entropy features are skipped, then a cluster needs >=12 RANSAC-consistent inliers, plausible boxes and real spatial separation between source and destination; repeated-glyph 11-inlier matches are rejected."
   text_consistency:
     weight: 0.10
-    min_words: 6
+    min_words: 4
     min_column_words: 4
-    min_word_confidence: 20.0
+    min_word_confidence: 50.0  # low-confidence OCR boxes under blur/JPEG jitter can skew geometry
     min_word_size: 4
+    numeric_pattern: '^\d{1,3}(?:\.\d{1,2})?$'
+    numeric_min: 0
+    numeric_max: 100
     height_ratio_threshold: 1.35
+    height_tolerance_px: 2.0
+    height_relative_tolerance: 0.10
     baseline_ratio_threshold: 0.35
+    baseline_tolerance_px: 3.0
     column_skew_ratio_threshold: 0.3
+    column_skew_tolerance_px: 3.0
     row_overlap_ratio: 0.4
     column_overlap_ratio: 0.5
     strength_scale: 2.0
+    calibration_note: "Only numeric mark cells (0-100) in the same column are compared using median/MAD plus pixel tolerances, so headings and label-length variation are ignored; high-confidence phone OCR box jitter can still trip a single-cell height or baseline anomaly without routing."
   photo_manipulation:
     weight: 0.25
     jpeg_quality: 90
@@ -426,6 +467,7 @@ authenticity:
     sharpness_weight: 0.5
     trigger_score: 1.0
     strength_scale: 1.5
+    calibration_note: "The face-region check needs one usable detected face on a photo; the synthetic document renders are not faces, so it is unreliable on this benchmark."
 
 pan:
   # PAN format is AAAAA9999A. The fourth character identifies the holder

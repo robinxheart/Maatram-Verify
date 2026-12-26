@@ -1389,6 +1389,7 @@ def _review_triggers(
     summary = run.summary if isinstance(run.summary, dict) else {}
     authenticity = summary.get("authenticity")
     authenticity = authenticity if isinstance(authenticity, dict) else {}
+    authenticity_disabled = str(authenticity.get("status") or "") == "disabled"
 
     high_documents = [
         document
@@ -1396,7 +1397,11 @@ def _review_triggers(
         if isinstance(document, dict)
         and str(document.get("band") or "").lower() == "high"
     ]
-    if not high_documents and not authenticity.get("documents"):
+    if (
+        not authenticity_disabled
+        and not high_documents
+        and not authenticity.get("documents")
+    ):
         try:
             persisted_high = db.execute(
                 select(
@@ -1500,11 +1505,17 @@ def _review_triggers(
     if check_reuse and not reuse:
         reasons.append("A document value is reused across applications.")
 
-    return {
+    route_flags = {
         "high_band": bool(high_documents),
         "qr_mismatch": qr_mismatch,
         "duplicate": bool(duplicates or check_duplicates),
         "reuse": bool(reuse or check_reuse),
+    }
+    route_reasons = authenticity_service.review_route_reasons(**route_flags)
+    return {
+        **route_flags,
+        "route_reasons": route_reasons,
+        "routed": bool(route_reasons),
         "reasons": list(dict.fromkeys(reasons)),
     }
 
@@ -1520,10 +1531,7 @@ def _sync_review(
     warnings = [check for check in checks if check.severity == Severity.warning.value]
     passed = not critical and not warnings
     triggers = _review_triggers(db, application, run, checks)
-    triggered = any(
-        triggers[key]
-        for key in ("high_band", "qr_mismatch", "duplicate", "reuse")
-    )
+    triggered = bool(triggers.get("routed"))
     existing = application.review_item
     if existing is None:
         existing = db.scalar(

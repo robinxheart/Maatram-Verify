@@ -57,6 +57,7 @@ class Settings(BaseSettings):
         ),
     )
     official_verification_provider: str = "none"
+    authenticity_enabled: bool = True
 
     # Notifications. Console is the safe default: external delivery is skipped
     # until the live provider is selected in production and credentials exist.

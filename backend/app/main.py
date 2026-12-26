@@ -7,7 +7,15 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import __version__
-from app.api.routes import admin, applications, auth, documents, meta, notifications
+from app.api.routes import (
+    admin,
+    applications,
+    auth,
+    documents,
+    meta,
+    notifications,
+    settings as settings_routes,
+)
 from app.core.config import get_settings, rules
 from app.db.init_db import init_db
 from app.db.session import SessionLocal
@@ -79,6 +87,7 @@ def create_app() -> FastAPI:
     app.include_router(meta.router)
     app.include_router(notifications.router)
     app.include_router(admin.router)
+    app.include_router(settings_routes.router)
     return app
 
 

@@ -256,6 +256,57 @@ MIGRATIONS: tuple[Migration, ...] = (
             "CREATE INDEX IF NOT EXISTS ix_document_qr_results_application_id ON document_qr_results (application_id)",
         ),
     ),
+    Migration(
+        version="0007_settings_and_application_decisions",
+        name="create app_settings, settings_versions and application_decisions tables",
+        statements=(
+            """
+            CREATE TABLE IF NOT EXISTS app_settings (
+                id INTEGER NOT NULL PRIMARY KEY,
+                version INTEGER NOT NULL,
+                settings JSON NOT NULL DEFAULT '{}',
+                updated_by_id INTEGER,
+                updated_by_email VARCHAR(255),
+                updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(updated_by_id) REFERENCES users (id) ON DELETE SET NULL
+            )
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS settings_versions (
+                id INTEGER NOT NULL PRIMARY KEY,
+                version INTEGER NOT NULL,
+                settings JSON NOT NULL DEFAULT '{}',
+                comment TEXT NOT NULL,
+                changed_by_id INTEGER,
+                changed_by_email VARCHAR(255),
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(changed_by_id) REFERENCES users (id) ON DELETE SET NULL
+            )
+            """,
+            "CREATE UNIQUE INDEX IF NOT EXISTS ix_settings_versions_version ON settings_versions (version)",
+            """
+            CREATE TABLE IF NOT EXISTS application_decisions (
+                id INTEGER NOT NULL PRIMARY KEY,
+                application_id INTEGER NOT NULL,
+                run_id INTEGER,
+                outcome VARCHAR(40) NOT NULL,
+                rule_trace JSON NOT NULL DEFAULT '[]',
+                reasons_en JSON NOT NULL DEFAULT '[]',
+                reasons_ta JSON NOT NULL DEFAULT '[]',
+                settings_version INTEGER NOT NULL,
+                decided_by VARCHAR(255) NOT NULL DEFAULT 'system',
+                comment TEXT,
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY(application_id) REFERENCES applications (id) ON DELETE CASCADE,
+                FOREIGN KEY(run_id) REFERENCES validation_runs (id) ON DELETE SET NULL
+            )
+            """,
+            "CREATE INDEX IF NOT EXISTS ix_application_decisions_application_id ON application_decisions (application_id)",
+            "CREATE INDEX IF NOT EXISTS ix_application_decisions_run_id ON application_decisions (run_id)",
+            "CREATE INDEX IF NOT EXISTS ix_application_decisions_outcome ON application_decisions (outcome)",
+            "CREATE INDEX IF NOT EXISTS ix_application_decisions_created_at ON application_decisions (created_at)",
+        ),
+    ),
 )
 
 

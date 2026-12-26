@@ -9,6 +9,17 @@ app:
   problem: MH26-01
   timezone: Asia/Kolkata
 
+# Phase 4 eligibility/decision defaults. These seed the DB-backed, versioned
+# settings; the Markdown phase plan treats them as the effective defaults until
+# an admin changes them through the settings API.
+academic:
+  minimum_percentage: 80
+  qualifying_class: "Class 12"
+
+decisions:
+  auto_approve_enabled: true
+  auto_reject_enabled: true
+
 uploads:
   max_mb: 15
   allowed_extensions: [pdf, jpg, jpeg, png]
@@ -43,6 +54,35 @@ subjects:
     - English
     - Physics
     - Chemistry
+  # SAMPLE-only mandatory-subject rules. Every row carries a label so an
+  # unverified sample can never be mistaken for an officially confirmed rule;
+  # official_confirmed stays false until a real rule is verified.
+  mandatory_subjects:
+    - group: "Bio-Maths"
+      course: null
+      subject: "Biology"
+      official_confirmed: false
+      label: "SAMPLE"
+    - group: "Computer Science"
+      course: null
+      subject: "Computer Science"
+      official_confirmed: false
+      label: "SAMPLE"
+    - group: "Commerce"
+      course: null
+      subject: "Accountancy"
+      official_confirmed: false
+      label: "SAMPLE"
+    - group: null
+      course: "B.E. Computer Science"
+      subject: "Mathematics"
+      official_confirmed: false
+      label: "SAMPLE"
+    - group: null
+      course: "B.Sc. Nursing"
+      subject: "Biology"
+      official_confirmed: false
+      label: "SAMPLE"
   classes:
     "10":
       - Mathematics
@@ -318,6 +358,11 @@ evaluation:
   authenticity_max_clean_routed_rate: 0.10  # clean documents routed to review by authenticity/QR
 
 notifications:
+  enabled: true
+  in_app: true
+  email: false
+  sms: false
+  whatsapp: false
   appeal_deadline_days: 7
   short_message_max_chars: 280
 

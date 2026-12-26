@@ -117,6 +117,31 @@ subjects:
     Tamil: [tam, tamil i]
     Science: [science, general science, physical science]
     Social Science: [social science, social studies]
+  # Academic-group detection table. A group matches when every subject in
+  # all_of is present, at least one subject in any_of is present (when any_of
+  # is non-empty) and no subject in none_of is present. Subject matching uses
+  # the alias map above. Zero or multiple matching groups -> "unclassified".
+  academic_groups:
+    "Bio-Maths":
+      any_of: [Biology]
+      all_of: [Mathematics]
+      none_of: []
+    "Computer Science":
+      any_of: [Computer Science]
+      all_of: [Mathematics]
+      none_of: []
+    "Pure Science":
+      any_of: [Biology]
+      all_of: []
+      none_of: [Mathematics]
+    "Commerce":
+      any_of: [Accountancy, Business Studies]
+      all_of: []
+      none_of: []
+    "Arts":
+      any_of: [History, Geography, Political Science, Psychology, Sociology]
+      all_of: []
+      none_of: []
   fuzzy_threshold: 82          # rapidfuzz WRatio, 0-100
   mark_tolerance: 0            # exact integer marks unless a rule overrides
 
